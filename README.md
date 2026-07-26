@@ -1,16 +1,59 @@
 # FocusFlow
 
-A new Flutter project.
+FocusFlow is a comprehensive productivity and study companion app built with Flutter. It integrates task management, habit tracking, focus timers, and AI-powered study assistance to help you stay organized and achieve your goals.
+
+## Features
+
+- **Authentication**: Secure login and registration powered by Firebase Auth.
+- **AI Study Agent**: Get intelligent help and insights using built-in AI tools.
+- **Task Management**: Keep track of your to-dos efficiently.
+- **Habit Tracker**: Build and maintain positive daily routines.
+- **Focus Timer**: Stay on track with customizable focus sessions.
+- **Study Buddy**: Collaborate or study alongside virtual companions.
+- **Notes**: Jot down ideas, summaries, and study materials in markdown format.
+- **Progress Tracking**: Visualize your productivity and learning journey.
+- **Connected Accounts**: Integrate seamlessly with external platforms and tools.
+- **Media Support**: Built-in video player and PDF viewer for study materials.
+
+## Tech Stack
+
+- **Framework**: [Flutter](https://flutter.dev/) (Dart)
+- **Backend & Auth**: [Firebase](https://firebase.google.com/) (Auth, Realtime Database)
+- **Local Storage**: `shared_preferences`, `flutter_secure_storage`, `sqflite`
+- **UI/UX**: Custom themed widgets with modern typography (Outfit, BBHHegarty)
+- **Other Key Packages**: 
+  - `http` for API requests
+  - `syncfusion_flutter_pdfviewer` for reading documents
+  - `youtube_player_flutter` for video integration
+  - `gpt_markdown` for rendering rich text
+  - `file_picker` & `image_picker` for media handling
 
 ## Getting Started
 
-This project is a starting point for a Flutter application.
+### Prerequisites
 
-A few resources to get you started if this is your first Flutter project:
+- Flutter SDK
+- Dart SDK
+- Firebase setup (Android/iOS configurations)
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+### Installation
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+1. **Clone the repository:**
+   ```bash
+   git clone <repo_url>
+   cd FocusFlow
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   flutter pub get
+   ```
+
+3. **Run the app:**
+   ```bash
+   flutter run
+   ```
+
+## Contributing
+
+Contributions are welcome! Feel free to open issues or submit pull requests.

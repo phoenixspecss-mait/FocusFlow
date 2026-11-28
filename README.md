@@ -54,6 +54,20 @@ FocusFlow is a comprehensive productivity and study companion app built with Flu
    flutter run
    ```
 
+### YouTube video search
+
+The video feed includes a curated library without setup. The Study tab filters live results to lessons that can play inside FocusFlow. For live results inside FocusFlow, enable the YouTube Data API v3 in your Google Cloud project and add its API key as `YOUTUBE_API_KEY` in the git-ignored `.env` file. Run `flutter run --dart-define-from-file=.env` to load the key. Use a key restricted to the YouTube Data API for local testing.
+
+### Personal Android release with both APIs
+
+With `YOUTUBE_API_KEY` and `OPENAI_API_KEY` in `.env`, build from the project root:
+
+```bash
+flutter build apk --release --dart-define-from-file=.env
+```
+
+Focus AI and Study Buddy use the build’s OpenAI key when Gemini fails before producing a reply. An OpenAI key saved in the app takes precedence. Keep this APK for personal use because it contains the build-time keys.
+
 ## Contributing
 
 Contributions are welcome! Feel free to open issues or submit pull requests.

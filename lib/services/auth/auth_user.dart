@@ -5,18 +5,19 @@ import 'package:flutter/foundation.dart';
 class AuthUser {
   final String id;
   final String? email;
+  final String? phoneNumber;
   final bool isEmailVeified;
   const AuthUser({
     required this.id,
     this.email,
-    required this.isEmailVeified
-    });
+    this.phoneNumber,
+    required this.isEmailVeified,
+  });
 
-  factory AuthUser.fromFirebase(User user) => 
-  AuthUser(
+  factory AuthUser.fromFirebase(User user) => AuthUser(
     id: user.uid,
     email: user.email,
-    isEmailVeified: user.emailVerified
-    );
-
+    phoneNumber: user.phoneNumber,
+    isEmailVeified: user.emailVerified,
+  );
 }

@@ -1,10 +1,10 @@
 import 'package:FocusFlow/services/auth/auth_exceptions.dart';
 import 'package:FocusFlow/services/auth/auth_provider.dart';
 import 'package:FocusFlow/services/auth/auth_user.dart';
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group(mockAuthProvider(), () {
+  group('Authentication provider', () {
     final provider = mockAuthProvider();
     test('Should not be initialized to begin with ', () {
       expect(provider.isinitialized, false);
@@ -39,30 +39,29 @@ void main() {
         email: 'foo@bar.com',
         password: 'foobarbaz',
       );
-      expect(badEmailuser, throwsA(const TypeMatcher<UserNotFoundException>()));
+      await expectLater(badEmailuser, throwsA(isA<UserNotLoggedinException>()));
 
       final user = await provider.createUser(
-        email: 'foo@bar.com',
+        email: 'demo@example.com',
         password: 'foobarbaz',
       );
       expect(provider.currentUser, user);
       expect(user.isEmailVeified, false);
     });
 
-    test('Logged i user should be able to get verified ', (){
-      provider.sendEmailVerification();
+    test('A signed-in user can verify their email', () async {
+      await provider.sendEmailVerification();
       final user = provider.currentUser;
       expect(user, isNotNull);
-      expect(user!.isEmailVeified,true);
+      expect(user!.isEmailVeified, true);
     });
 
-    test('Should be able to log out and log in agian',()async{
+    test('Should be able to log out and log in agian', () async {
       await provider.Logout();
-      await provider.logIn(email: 'foo@bar.com', password: 'foobarbaz');
+      expect(provider.currentUser, isNull);
+      await provider.logIn(email: 'demo@example.com', password: 'foobarbaz');
+      expect(provider.currentUser, isNotNull);
     });
-
-    final user = provider.currentUser;
-    expect(user, isNotNull);
   });
 }
 
@@ -71,7 +70,7 @@ class notInitializedexception implements Exception {}
 class mockAuthProvider implements AuthProvider {
   AuthUser? _user;
   var _isinitialized = false;
-  bool get isinitialized => isinitialized;
+  bool get isinitialized => _isinitialized;
   @override
   Future<void> Logout() async {
     if (!isinitialized) throw notInitializedexception();
@@ -111,7 +110,7 @@ class mockAuthProvider implements AuthProvider {
     if (!isinitialized) throw notInitializedexception();
     if (email == 'foo@bar.com') throw UserNotLoggedinException();
     if (password == 'foobar') throw WrongPassAuthException();
-    const user = AuthUser(isEmailVeified: false);
+    final user = AuthUser(id: 'demo', email: email, isEmailVeified: false);
     _user = user;
     return Future.value(user);
   }
@@ -121,7 +120,11 @@ class mockAuthProvider implements AuthProvider {
     if (!isinitialized) throw notInitializedexception();
     final user = _user;
     if (user == null) throw UserNotFoundException();
-    const newuser = AuthUser(isEmailVeified: true);
+    final newuser = AuthUser(
+      id: user.id,
+      email: user.email,
+      isEmailVeified: true,
+    );
     _user = newuser;
   }
 }

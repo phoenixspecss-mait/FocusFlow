@@ -33,11 +33,23 @@ android {
         versionName = flutter.versionName
     }
 
+    // Use the Firebase-registered FocusFlow certificate for local builds.
+    val localDebugKeystore = file("focusflow-debug.keystore")
+    if (localDebugKeystore.isFile) {
+        val localDebugSigning = signingConfigs.create("focusflowDebug") {
+            storeFile = localDebugKeystore
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        buildTypes.getByName("debug").signingConfig = localDebugSigning
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("focusflowDebug")
+                ?: signingConfigs.getByName("debug")
         }
     }
 }

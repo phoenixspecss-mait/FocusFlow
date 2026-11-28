@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:FocusFlow/services/timer_settings_service.dart';
 import 'package:FocusFlow/services/platform/stats_service.dart';
+import 'package:FocusFlow/services/platform/focus_session_platform.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:FocusFlow/views/app_shell.dart';
+import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
 import 'package:FocusFlow/views/timer_settings_view.dart';
 import 'package:FocusFlow/services/auth/auth_service.dart';
 import 'package:FocusFlow/services/database/database_service.dart';
@@ -20,26 +22,24 @@ class FocusView extends StatefulWidget {
   State<FocusView> createState() => _FocusViewState();
 }
 
-class _FocusViewState extends State<FocusView>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-
-  // ── Method channel ─────────────────────────────────────────────────────────
-  static const _lockChannel = MethodChannel('com.example.FocusFlow/lockTask');
-  Future<void> _startAppLock() async {
+class _FocusViewState extends State<FocusView> with WidgetsBindingObserver {
+  void _startAppLock(DateTime endTime) {
     focusTimerRunning.value = true;
-    try { await _lockChannel.invokeMethod('startLockTask'); } catch (_) {}
+    unawaited(FocusSessionPlatform.start(endTime));
   }
-  Future<void> _stopAppLock() async {
+
+  void _stopAppLock() {
+    if (!focusTimerRunning.value) return;
     focusTimerRunning.value = false;
-    try { await _lockChannel.invokeMethod('stopLockTask'); } catch (_) {}
+    unawaited(FocusSessionPlatform.stop());
   }
 
   // ── Timer state ────────────────────────────────────────────────────────────
   static const int _defaultMinutes = 25;
-  int  _totalSeconds  = _defaultMinutes * 60;
-  int  _remainSeconds = _defaultMinutes * 60;
-  bool _running       = false;
-  int  _sessionsDone  = 0;
+  int _totalSeconds = _defaultMinutes * 60;
+  int _remainSeconds = _defaultMinutes * 60;
+  bool _running = false;
+  int _sessionsDone = 0;
   Timer? _timer;
   DateTime? _endTime;
   List<_Mode> _modes = [];
@@ -49,35 +49,31 @@ class _FocusViewState extends State<FocusView>
   String? _pdfPath;
   String? _pdfName;
   bool _pdfOpen = false;
-  final PdfViewerController _pdfController = PdfViewerController();
+  int _pdfRevision = 0;
+  bool _confirmingExit = false;
 
   // ── Existing methods (unchanged) ───────────────────────────────────────────
   void _refreshsettings() {
     final settings = TimerSettingsService.instance.settings;
     setState(() {
       _modes = [
-        _Mode(LocalizationService.t('pomorodo'), settings.focusMinutes, FF.accent),
-        _Mode(LocalizationService.t('short_break'), settings.shortBreakMinutes, FF.success),
-        _Mode(LocalizationService.t('long_break'), settings.longBreakMinutes, FF.purple),
+        _Mode(LocalizationService.t('pomodoro'), settings.focusMinutes),
+        _Mode(LocalizationService.t('short_break'), settings.shortBreakMinutes),
+        _Mode(LocalizationService.t('long_break'), settings.longBreakMinutes),
       ];
       _totalSeconds = _modes[_modeIndex].minutes * 60;
       if (!_running) _remainSeconds = _totalSeconds;
     });
   }
 
-  late AnimationController _pulseController;
   String? get _uid => AuthService.firebase().currentUser?.id;
   final _db = DatabaseService.firebase();
-  int _savedFocusMinutes  = 0;
   int _savedTotalSessions = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _pulseController = AnimationController(
-      vsync: this, duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
     _initializeData();
   }
 
@@ -92,9 +88,8 @@ class _FocusViewState extends State<FocusView>
     final profile = await _db.getUserProfile(ownerUserId: _uid!);
     if (mounted) {
       setState(() {
-        _savedFocusMinutes  = (profile['focusHours'] ?? 0) * 60;
-        _savedTotalSessions =  profile['totalSessions'] ?? 0;
-        _sessionsDone       = _savedTotalSessions;
+        _savedTotalSessions = profile['totalSessions'] ?? 0;
+        _sessionsDone = _savedTotalSessions;
       });
     }
   }
@@ -104,8 +99,6 @@ class _FocusViewState extends State<FocusView>
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _stopAppLock();
-    _pulseController.dispose();
-    _pdfController.dispose();
     super.dispose();
   }
 
@@ -114,10 +107,7 @@ class _FocusViewState extends State<FocusView>
     if (state == AppLifecycleState.resumed && _running && _endTime != null) {
       final remaining = _endTime!.difference(DateTime.now()).inSeconds;
       if (remaining <= 0) {
-        _timer?.cancel();
-        _stopAppLock();
-        setState(() { _running = false; _remainSeconds = 0; });
-        if (_modeIndex == 0) _onPomodoroComplete();
+        _completeTimer();
       } else {
         setState(() => _remainSeconds = remaining);
       }
@@ -125,45 +115,96 @@ class _FocusViewState extends State<FocusView>
   }
 
   void _selectMode(int i) {
+    if (i != _modeIndex) HapticFeedback.selectionClick();
     _timer?.cancel();
     _stopAppLock();
     setState(() {
-      _modeIndex     = i;
-      _running       = false;
-      _endTime       = null;
-      _totalSeconds  = _modes[i].minutes * 60;
+      _modeIndex = i;
+      _running = false;
+      _endTime = null;
+      _totalSeconds = _modes[i].minutes * 60;
       _remainSeconds = _modes[i].minutes * 60;
     });
   }
 
-  void _toggleTimer() {
+  Future<bool> _confirmTimerAction(String action) async {
+    if (!_running || !SettingsService.instance.strictFocus) return true;
+    if (_confirmingExit) return false;
+    _confirmingExit = true;
+    try {
+      return await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text('$action this session?'),
+              content: const Text(
+                'This releases the focus lock before the timer finishes.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Keep focusing'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text('$action timer'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+    } finally {
+      _confirmingExit = false;
+    }
+  }
+
+  Future<void> _toggleTimer() async {
+    if (_running && SettingsService.instance.strictFocus) {
+      if (!await _confirmTimerAction('Pause') || !mounted || !_running) return;
+    }
+    HapticFeedback.lightImpact();
     if (_running) {
       _timer?.cancel();
       _stopAppLock();
-      setState(() { _running = false; _endTime = null; });
-    } else {
-      final end = DateTime.now().add(Duration(seconds: _remainSeconds));
-      setState(() { _running = true; _endTime = end; });
-      _startAppLock();
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        final remaining = _endTime!.difference(DateTime.now()).inSeconds;
-        if (remaining <= 0) {
-          _timer?.cancel();
-          _stopAppLock();
-          setState(() { _running = false; _remainSeconds = 0; _endTime = null; });
-          if (_modeIndex == 0) _onPomodoroComplete();
-        } else {
-          setState(() => _remainSeconds = remaining);
-        }
+      setState(() {
+        _running = false;
+        _endTime = null;
       });
+      return;
     }
+
+    setState(() {
+      if (_remainSeconds == 0) _remainSeconds = _totalSeconds;
+      _running = true;
+      _endTime = DateTime.now().add(Duration(seconds: _remainSeconds));
+    });
+    _startAppLock(_endTime!);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final remaining = _endTime!.difference(DateTime.now()).inSeconds;
+      if (remaining <= 0) {
+        _completeTimer();
+      } else {
+        setState(() => _remainSeconds = remaining);
+      }
+    });
+  }
+
+  void _completeTimer() {
+    _timer?.cancel();
+    _stopAppLock();
+    setState(() {
+      _running = false;
+      _remainSeconds = 0;
+      _endTime = null;
+    });
+    HapticFeedback.mediumImpact();
+    if (_modeIndex == 0) _onPomodoroComplete();
   }
 
   Future<void> _onPomodoroComplete() async {
     setState(() => _sessionsDone++);
     if (_uid == null) return;
     await _db.saveTimerSession(
-      ownerUserId:  _uid!,
+      ownerUserId: _uid!,
       focusMinutes: _modes[0].minutes,
       breakMinutes: _modes[1].minutes,
     );
@@ -174,11 +215,15 @@ class _FocusViewState extends State<FocusView>
   void _showCompletionSnackbar(int minutes) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Row(children: [
-          const Icon(Icons.check_circle_rounded, color: Colors.white),
-          const SizedBox(width: 10),
-          Text('$minutes ${LocalizationService.t('session_saved')}'),
-        ]),
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('$minutes ${LocalizationService.t('session_saved')}'),
+            ),
+          ],
+        ),
         backgroundColor: FF.success,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -188,10 +233,17 @@ class _FocusViewState extends State<FocusView>
     );
   }
 
-  void _reset() {
+  Future<void> _reset() async {
+    if (_running && SettingsService.instance.strictFocus) {
+      if (!await _confirmTimerAction('Reset') || !mounted || !_running) return;
+    }
     _timer?.cancel();
     _stopAppLock();
-    setState(() { _running = false; _endTime = null; _remainSeconds = _totalSeconds; });
+    setState(() {
+      _running = false;
+      _endTime = null;
+      _remainSeconds = _totalSeconds;
+    });
   }
 
   String get _timeLabel {
@@ -200,8 +252,9 @@ class _FocusViewState extends State<FocusView>
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  double get _progress  => 1 - (_remainSeconds / _totalSeconds);
-  Color  get _modeColor => _modes[_modeIndex].color;
+  double get _progress => 1 - (_remainSeconds / _totalSeconds);
+  List<Color> get _modeColors => [FF.accent, FF.success, FF.purple];
+  Color get _modeColor => _modeColors[_modeIndex];
 
   // ── PDF picker ─────────────────────────────────────────────────────────────
   Future<void> _pickPdf() async {
@@ -209,16 +262,17 @@ class _FocusViewState extends State<FocusView>
       type: FileType.custom,
       allowedExtensions: ['pdf'],
     );
-    if (result != null && result.files.single.path != null) {
+    if (mounted && result != null && result.files.single.path != null) {
       setState(() {
         _pdfPath = result.files.single.path!;
+        _pdfRevision++;
         _pdfName = result.files.single.name;
         _pdfOpen = true; // open immediately after picking
       });
     }
   }
 
-  void _openPdf()  => setState(() => _pdfOpen = true);
+  void _openPdf() => setState(() => _pdfOpen = true);
   void _closePdf() => setState(() => _pdfOpen = false);
 
   // ── Build ──────────────────────────────────────────────────────────────────
@@ -226,7 +280,7 @@ class _FocusViewState extends State<FocusView>
   Widget build(BuildContext context) {
     if (_modes.isEmpty) {
       return Scaffold(
-        backgroundColor: FF.bg,
+        backgroundColor: Colors.transparent,
         body: Center(child: CircularProgressIndicator(color: FF.accent)),
       );
     }
@@ -243,16 +297,19 @@ class _FocusViewState extends State<FocusView>
               return;
             }
             if (!didPop && _running) {
+              HapticFeedback.heavyImpact();
+              unawaited(FocusSessionPlatform.playExitCue());
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Row(children: [
-                    const Icon(Icons.lock_clock, color: Colors.white),
-                    const SizedBox(width: 10),
-                    Text(LocalizationService.t('stop_timer_before_leaving')),
-                  ]),
-                  backgroundColor: FF.danger,
+                  content: Text(
+                    LocalizationService.t('stop_timer_before_leaving'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  backgroundColor: FF.dangerFill,
                   behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   margin: const EdgeInsets.all(12),
                   duration: const Duration(seconds: 2),
                 ),
@@ -263,78 +320,109 @@ class _FocusViewState extends State<FocusView>
             children: [
               // ── Main timer scaffold ────────────────────────────────────────
               Scaffold(
-                backgroundColor: FF.bg,
+                backgroundColor: Colors.transparent,
                 appBar: AppBar(
-                  backgroundColor: FF.bg,
                   elevation: 0,
                   title: Text(
                     LocalizationService.t('focus'),
-                    style: TextStyle(color: FF.textPri, fontWeight: FontWeight.w700, fontSize: 22),
+                    style: FF.display(25),
                   ),
                   actions: [
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Center(
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: FF.card,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: FF.divider),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
                           ),
-                          child: Row(children: [
-                            Icon(Icons.bolt, color: FF.warning, size: 16),
-                            const SizedBox(width: 4),
-                            Text(
-                              '$_sessionsDone ${LocalizationService.t('sessions')}',
-                              style: TextStyle(color: FF.textPri, fontSize: 13, fontWeight: FontWeight.w600),
-                            ),
-                          ]),
+                          decoration: FF.panel(context, radius: 20),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.check_circle_outline_rounded,
+                                color: FF.action,
+                                size: 16,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '$_sessionsDone ${LocalizationService.t('sessions')}',
+                                style: TextStyle(
+                                  color: FF.textPri,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                     IconButton(
                       icon: Icon(
                         Icons.settings_outlined,
-                        color: _running ? FF.textSec.withOpacity(0.35) : FF.textSec,
+                        color: _running
+                            ? FF.textSec.withValues(alpha: 0.35)
+                            : FF.textSec,
                       ),
-                      onPressed: _running ? null : () async {
-                        await Navigator.push(context,
-                            MaterialPageRoute(builder: (_) => const TimerSettingsView()));
-                        _refreshsettings();
-                      },
+                      onPressed: _running
+                          ? null
+                          : () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const TimerSettingsView(),
+                                ),
+                              );
+                              if (mounted) _refreshsettings();
+                            },
                     ),
                   ],
                 ),
                 body: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                  child: Column(children: [
-                    _buildModeChips(),
-                    const SizedBox(height: 40),
-                    _buildTimerRing(),
-                    const SizedBox(height: 40),
-                    _buildControls(),
-                    const SizedBox(height: 36),
-                    _buildSessionsRow(),
-                    const SizedBox(height: 28),
-                    _buildPdfCard(),   // ← new
-                    const SizedBox(height: 16),
-                    _buildTipCard(),
-                    const SizedBox(height: 32),
-                  ]),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 8,
+                  ),
+                  child: Column(
+                    children: [
+                      _buildModeChips(),
+                      const SizedBox(height: 40),
+                      _buildTimerRing(),
+                      const SizedBox(height: 40),
+                      _buildControls(),
+                      const SizedBox(height: 36),
+                      _buildSessionsRow(),
+                      const SizedBox(height: 28),
+                      _buildPdfCard(), // ← new
+                      const SizedBox(height: 16),
+                      _buildTipCard(),
+                      const SizedBox(height: 32),
+                    ],
+                  ),
                 ),
               ),
 
-              // ── PDF full-screen overlay ────────────────────────────────────
-              if (_pdfOpen && _pdfPath != null)
-                _PdfOverlay(
-                  path: _pdfPath!,
-                  name: _pdfName ?? 'Document',
-                  controller: _pdfController,
-                  timerLabel: _timeLabel,
-                  modeColor: _modeColor,
-                  isRunning: _running,
-                  onClose: _closePdf,
+              if (_pdfPath != null)
+                Positioned.fill(
+                  child: Offstage(
+                    offstage: !_pdfOpen,
+                    child: ExcludeFocus(
+                      excluding: !_pdfOpen,
+                      child: TickerMode(
+                        enabled: _pdfOpen,
+                        child: _PdfOverlay(
+                          key: ValueKey(_pdfRevision),
+                          path: _pdfPath!,
+                          name: _pdfName ?? 'Document',
+                          timerLabel: _timeLabel,
+                          modeColor: _modeColor,
+                          isRunning: _running,
+                          onClose: _closePdf,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -349,189 +437,264 @@ class _FocusViewState extends State<FocusView>
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: hasPdf ? _modeColor.withOpacity(0.4) : FF.divider),
+      decoration: FF.panel(
+        context,
+        radius: 14,
+        border: Border.all(
+          color: hasPdf ? _modeColor.withValues(alpha: 0.4) : FF.divider,
+        ),
       ),
       child: hasPdf
-          ? Row(children: [
-              Container(
-                width: 40, height: 40,
-                decoration: BoxDecoration(
-                  color: _modeColor.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(Icons.picture_as_pdf_rounded, color: _modeColor, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(
-                    _pdfName!,
-                    style: TextStyle(color: FF.textPri, fontSize: 13, fontWeight: FontWeight.w600),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    LocalizationService.t('tap_to_read'),  // 'Tap to read'
-                    style: TextStyle(color: FF.textSec, fontSize: 11),
-                  ),
-                ]),
-              ),
-              // Open button
-              GestureDetector(
-                onTap: _openPdf,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: _modeColor,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    LocalizationService.t('read'),  // 'Read'
-                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Replace PDF button
-              GestureDetector(
-                onTap: _pickPdf,
-                child: Icon(Icons.swap_horiz_rounded, color: FF.textSec, size: 20),
-              ),
-            ])
-          : GestureDetector(
-              onTap: _pickPdf,
-              child: Row(children: [
+          ? Row(
+              children: [
                 Container(
-                  width: 40, height: 40,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: FF.divider,
+                    color: _modeColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(Icons.upload_file_rounded, color: FF.textSec, size: 20),
+                  child: Icon(
+                    Icons.picture_as_pdf_rounded,
+                    color: _modeColor,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(
-                    LocalizationService.t('Read from any file'),  // 'Add reading material'
-                    style: TextStyle(color: FF.textPri, fontSize: 13, fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _pdfName!,
+                        style: TextStyle(
+                          color: FF.textPri,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        LocalizationService.t('tap_to_read'), // 'Tap to read'
+                        style: TextStyle(color: FF.textSec, fontSize: 11),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    LocalizationService.t('open pdf during session'),  // 'Open a PDF during your session'
-                    style: TextStyle(color: FF.textSec, fontSize: 11),
+                ),
+                // Open button
+                GestureDetector(
+                  onTap: _openPdf,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _modeColor,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      LocalizationService.t('read'), // 'Read'
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ]),
-              ]),
+                ),
+                const SizedBox(width: 8),
+                // Replace PDF button
+                GestureDetector(
+                  onTap: _pickPdf,
+                  child: Icon(
+                    Icons.swap_horiz_rounded,
+                    color: FF.textSec,
+                    size: 20,
+                  ),
+                ),
+              ],
+            )
+          : GestureDetector(
+              onTap: _pickPdf,
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: FF.divider,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.upload_file_rounded,
+                      color: FF.textSec,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Reading material',
+                          style: TextStyle(
+                            color: FF.textPri,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Open a PDF during a session',
+                          style: TextStyle(color: FF.textSec, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
     );
   }
 
   // ── Unchanged widgets ──────────────────────────────────────────────────────
 
-  Widget _buildModeChips() {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: FF.divider),
-      ),
-      child: Row(
-        children: List.generate(_modes.length, (i) {
-          final sel = i == _modeIndex;
-          return Expanded(
-            child: GestureDetector(
-              onTap: _running ? null : () => _selectMode(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: sel ? _modes[i].color.withOpacity(0.2) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                  border: sel ? Border.all(color: _modes[i].color.withOpacity(0.5)) : null,
-                ),
-                child: Opacity(
-                  opacity: (_running && !sel) ? 0.35 : 1.0,
+  Widget _buildModeChips() => GlassSegmentedControl(
+    lensKey: const ValueKey('focus-mode-lens'),
+    selectedIndex: _modeIndex,
+    enabled: !_running,
+    segments: [
+      for (var index = 0; index < _modes.length; index++)
+        GlassSegment(_modes[index].name, color: _modeColors[index]),
+    ],
+    onSelected: _selectMode,
+  );
+
+  Widget _buildTimerRing() {
+    return SizedBox.square(
+      dimension: 240,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _RingPainter(
+                progress: _progress,
+                color: _modeColor,
+                trackColor: MediaQuery.highContrastOf(context)
+                    ? FF.outline
+                    : _modeColor.withValues(alpha: 0.15),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 23),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
                   child: Text(
-                    _modes[i].name,
-                    textAlign: TextAlign.center,
+                    _timeLabel,
                     style: TextStyle(
-                      color: sel ? _modes[i].color : FF.textSec,
-                      fontSize: 13,
-                      fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
+                      color: FF.textPri,
+                      fontSize: 52,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -2,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-              ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-
-  Widget _buildTimerRing() {
-    return AnimatedBuilder(
-      animation: _pulseController,
-      builder: (_, __) {
-        final pulse = _running ? 1.0 + _pulseController.value * 0.03 : 1.0;
-        return Transform.scale(
-          scale: pulse,
-          child: SizedBox(
-            width: 240, height: 240,
-            child: Stack(alignment: Alignment.center, children: [
-              if (_running)
-                Container(
-                  width: 240, height: 240,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: _modeColor.withOpacity(0.15), blurRadius: 40, spreadRadius: 10)],
+                Text(
+                  _modes[_modeIndex].name,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: FF.textSec,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-              CustomPaint(
-                size: const Size(240, 240),
-                painter: _RingPainter(progress: _progress, color: _modeColor, trackColor: FF.card),
-              ),
-              Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(_timeLabel, style: TextStyle(color: FF.textPri, fontSize: 52, fontWeight: FontWeight.w800, letterSpacing: -2)),
-                Text(_modes[_modeIndex].name, style: TextStyle(color: FF.textSec, fontSize: 14, fontWeight: FontWeight.w500)),
-                if (_running)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.lock_rounded, color: _modeColor.withOpacity(0.8), size: 12),
-                      const SizedBox(width: 4),
-                      Text(LocalizationService.t('focus_lock_on'),
-                          style: TextStyle(color: _modeColor.withOpacity(0.8), fontSize: 11, fontWeight: FontWeight.w500)),
-                    ]),
-                  ),
-              ]),
-            ]),
+              ],
+            ),
           ),
-        );
-      },
+          Positioned(
+            bottom: 39,
+            left: 20,
+            right: 20,
+            child: ExcludeSemantics(
+              excluding: !_running,
+              child: AnimatedOpacity(
+                opacity: _running ? 1 : 0,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 140),
+                curve: const Cubic(0.23, 1, 0.32, 1),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      color: FF.action,
+                      size: 13,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        LocalizationService.t('focus_lock_on'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: FF.action,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildControls() {
-    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-      _CircleBtn(icon: Icons.replay_rounded, size: 52, bg: FF.card, color: FF.textSec, onTap: _reset),
-      const SizedBox(width: 20),
-      _CircleBtn(
-        icon: _running ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        size: 72, bg: _modeColor, color: Colors.white, onTap: _toggleTimer,
-      ),
-      const SizedBox(width: 20),
-      _CircleBtn(
-        icon: Icons.skip_next_rounded, size: 52, bg: FF.card,
-        color: _running ? FF.textSec.withOpacity(0.35) : FF.textSec,
-        onTap: () => _selectMode((_modeIndex + 1) % _modes.length),
-      ),
-    ]);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _CircleBtn(
+          icon: Icons.replay_rounded,
+          label: 'Reset timer',
+          size: 52,
+          bg: FF.card,
+          color: FF.textSec,
+          onTap: _reset,
+        ),
+        const SizedBox(width: 20),
+        _CircleBtn(
+          icon: _running ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          label: _running ? 'Pause timer' : 'Start timer',
+          size: 72,
+          bg: _modeColor,
+          color: FF.isDark ? FF.bg : Colors.white,
+          onTap: _toggleTimer,
+        ),
+        const SizedBox(width: 20),
+        _CircleBtn(
+          icon: Icons.skip_next_rounded,
+          label: 'Next timer mode',
+          size: 52,
+          bg: FF.card,
+          color: _running ? FF.textSec.withValues(alpha: 0.35) : FF.textSec,
+          onTap: () => _selectMode((_modeIndex + 1) % _modes.length),
+        ),
+      ],
+    );
   }
 
   Widget _buildSessionsRow() {
@@ -541,7 +704,8 @@ class _FocusViewState extends State<FocusView>
         final done = i < _sessionsDone % 4;
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 5),
-          width: 14, height: 14,
+          width: 14,
+          height: 14,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: done ? _modeColor : FF.card,
@@ -562,13 +726,11 @@ class _FocusViewState extends State<FocusView>
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: FF.divider),
+      decoration: FF.panel(context, radius: 14),
+      child: Text(
+        tips[_sessionsDone % tips.length],
+        style: TextStyle(color: FF.textSec, fontSize: 13, height: 1.5),
       ),
-      child: Text(tips[_sessionsDone % tips.length],
-          style: TextStyle(color: FF.textSec, fontSize: 13, height: 1.5)),
     );
   }
 }
@@ -577,16 +739,15 @@ class _FocusViewState extends State<FocusView>
 class _PdfOverlay extends StatefulWidget {
   final String path;
   final String name;
-  final PdfViewerController controller;
   final String timerLabel;
   final Color modeColor;
   final bool isRunning;
   final VoidCallback onClose;
 
   const _PdfOverlay({
+    super.key,
     required this.path,
     required this.name,
-    required this.controller,
     required this.timerLabel,
     required this.modeColor,
     required this.isRunning,
@@ -597,75 +758,133 @@ class _PdfOverlay extends StatefulWidget {
   State<_PdfOverlay> createState() => _PdfOverlayState();
 }
 
-class _PdfOverlayState extends State<_PdfOverlay>
-    with AutomaticKeepAliveClientMixin {
+class _PdfOverlayState extends State<_PdfOverlay> {
+  final _controller = PdfViewerController();
+  int _page = 1;
+  int _pageCount = 0;
+
+  late final _viewer = SfPdfViewer.file(
+    File(widget.path),
+    controller: _controller,
+    pageLayoutMode: PdfPageLayoutMode.continuous,
+    scrollDirection: PdfScrollDirection.vertical,
+    pageSpacing: 8,
+    canShowScrollHead: true,
+    canShowScrollStatus: false,
+    enableDoubleTapZooming: true,
+    onDocumentLoaded: (_) {
+      if (mounted) setState(() => _pageCount = _controller.pageCount);
+    },
+    onPageChanged: (details) {
+      if (mounted && _page != details.newPageNumber) {
+        setState(() => _page = details.newPageNumber);
+      }
+    },
+  );
 
   @override
-  bool get wantKeepAlive => true;
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
-  // Keep a local copy of the file so SfPdfViewer is never recreated
-  late final File _file = File(widget.path);
+  Future<void> _jumpToPage() async {
+    int? page;
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Go to page'),
+        content: TextField(
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(labelText: 'Page (1–$_pageCount)'),
+          onChanged: (value) => page = int.tryParse(value),
+          onSubmitted: (value) => Navigator.pop(context, int.tryParse(value)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, page),
+            child: const Text('Go'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || selected == null) return;
+    if (selected < 1 || selected > _pageCount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Enter a page between 1 and $_pageCount.')),
+      );
+      return;
+    }
+    _controller.jumpToPage(selected);
+  }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     return Material(
       color: FF.bg,
-      child: Column(children: [
-        // ── Top bar ──────────────────────────────────────────────────────────
-        SafeArea(
-          bottom: false,
-          child: Container(
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: FF.bg,
-              border: Border(bottom: BorderSide(color: FF.divider)),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            SizedBox(
+              height: 56,
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    onPressed: widget.onClose,
+                    tooltip: 'Back to timer',
+                  ),
+                  Expanded(
+                    child: Text(
+                      widget.name,
+                      style: TextStyle(
+                        color: FF.textPri,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _TimerPill(
+                    timerLabel: widget.timerLabel,
+                    modeColor: widget.modeColor,
+                    isRunning: widget.isRunning,
+                  ),
+                  const SizedBox(width: 10),
+                ],
+              ),
             ),
-            child: Row(children: [
-              IconButton(
-                icon: Icon(Icons.arrow_back_rounded, color: FF.textPri),
-                onPressed: widget.onClose,
-                tooltip: 'Back to timer',
+            Expanded(child: _viewer),
+            if (_pageCount > 0)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: _jumpToPage,
+                    child: Text('Page $_page of $_pageCount'),
+                  ),
+                  IconButton(
+                    tooltip: 'Reset zoom',
+                    icon: const Icon(Icons.fit_screen_outlined),
+                    onPressed: () => _controller.zoomLevel = 1,
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  widget.name,
-                  style: TextStyle(color: FF.textPri, fontSize: 15, fontWeight: FontWeight.w600),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // Timer pill — only this part updates each second
-              _TimerPill(
-                timerLabel: widget.timerLabel,
-                modeColor: widget.modeColor,
-                isRunning: widget.isRunning,
-              ),
-              const SizedBox(width: 8),
-            ]),
-          ),
+          ],
         ),
-
-        // ── PDF viewer — never rebuilt after first load ───────────────────────
-        Expanded(
-          child: SfPdfViewer.file(
-            _file,
-            controller: widget.controller,
-            pageLayoutMode: PdfPageLayoutMode.continuous,
-            scrollDirection: PdfScrollDirection.vertical,
-            canShowScrollHead: true,
-            canShowScrollStatus: true,
-            enableDoubleTapZooming: true,
-          ),
-        ),
-      ]),
+      ),
     );
   }
 }
 
-// ── Separate widget so ONLY the timer label rebuilds each second ──────────────
 class _TimerPill extends StatelessWidget {
   final String timerLabel;
   final Color modeColor;
@@ -682,27 +901,30 @@ class _TimerPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: isRunning ? modeColor.withOpacity(0.15) : FF.card,
+        color: isRunning ? modeColor.withValues(alpha: 0.15) : FF.card,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isRunning ? modeColor.withOpacity(0.5) : FF.divider,
+          color: isRunning ? modeColor.withValues(alpha: 0.5) : FF.divider,
         ),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (isRunning) ...[
-          Icon(Icons.timer_rounded, color: modeColor, size: 13),
-          const SizedBox(width: 4),
-        ],
-        Text(
-          timerLabel,
-          style: TextStyle(
-            color: isRunning ? modeColor : FF.textSec,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isRunning) ...[
+            Icon(Icons.timer_rounded, color: modeColor, size: 13),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            timerLabel,
+            style: TextStyle(
+              color: isRunning ? modeColor : FF.textSec,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -712,35 +934,62 @@ class _TimerPill extends StatelessWidget {
 class _Mode {
   final String name;
   final int minutes;
-  final Color color;
-  const _Mode(this.name, this.minutes, this.color);
+  const _Mode(this.name, this.minutes);
 }
 
 class _CircleBtn extends StatelessWidget {
-  final IconData icon;
-  final double size;
-  final Color bg, color;
-  final VoidCallback onTap;
   const _CircleBtn({
-    required this.icon, required this.size,
-    required this.bg, required this.color, required this.onTap,
+    required this.icon,
+    required this.label,
+    required this.size,
+    required this.bg,
+    required this.color,
+    required this.onTap,
   });
 
+  final IconData icon;
+  final String label;
+  final double size;
+  final Color bg;
+  final Color color;
+  final VoidCallback onTap;
+
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: onTap,
-    child: Container(
-      width: size, height: size,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: bg),
-      child: Icon(icon, color: color, size: size * 0.44),
-    ),
-  );
+  Widget build(BuildContext context) {
+    return GlassSurface(
+      radius: BorderRadius.circular(size / 2),
+      tint: bg,
+      child: SizedBox.square(
+        dimension: size,
+        child: IconButton(
+          tooltip: label,
+          style: IconButton.styleFrom(
+            foregroundColor: color,
+            padding: EdgeInsets.zero,
+            iconSize: size * 0.44,
+          ),
+          onPressed: onTap,
+          icon: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 130),
+            switchInCurve: const Cubic(0.23, 1, 0.32, 1),
+            child: Icon(icon, key: ValueKey(icon)),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _RingPainter extends CustomPainter {
   final double progress;
   final Color color, trackColor;
-  const _RingPainter({required this.progress, required this.color, required this.trackColor});
+  const _RingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -749,15 +998,36 @@ class _RingPainter extends CustomPainter {
     final radius = (size.width - 16) / 2;
     final rect = Rect.fromCircle(center: Offset(cx, cy), radius: radius);
 
-    canvas.drawArc(rect, -math.pi / 2, 2 * math.pi, false,
-      Paint()..color = trackColor..strokeWidth = 10..style = PaintingStyle.stroke..strokeCap = StrokeCap.round);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      2 * math.pi,
+      false,
+      Paint()
+        ..color = trackColor
+        ..strokeWidth = 10
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
 
     if (progress > 0) {
-      canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * progress, false,
-        Paint()..color = color..strokeWidth = 10..style = PaintingStyle.stroke..strokeCap = StrokeCap.round);
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        2 * math.pi * progress,
+        false,
+        Paint()
+          ..color = color
+          ..strokeWidth = 10
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) => old.progress != progress || old.color != color;
+  bool shouldRepaint(_RingPainter old) =>
+      old.progress != progress ||
+      old.color != color ||
+      old.trackColor != trackColor;
 }

@@ -29,18 +29,20 @@ environment:
 # versions available, run `flutter pub outdated`.
 dependencies:
 
-  http: ^1.2.0
+  http: ^1.6.0
   shared_preferences: ^2.3.2
   file_picker: ^8.0.0
   image_picker: ^1.1.0
   syncfusion_flutter_pdf: ^33.2.4
   syncfusion_flutter_pdfviewer: ^33.2.4
   gpt_markdown: ^1.0.16
+  flutter_math_fork: ^0.7.4
   url_launcher: ^6.3.1
   flutter:
     sdk: flutter
   firebase_core: ^3.8.0
   firebase_auth: ^5.3.1 # use the latest version
+  google_sign_in: ^6.3.0
   firebase_database: ^11.3.10
   flutter_secure_storage: ^9.0.0
   # The following adds the Cupertino Icons font to your application.
@@ -87,8 +89,18 @@ flutter:
     - family: medifont2
       fonts:
         - asset: assets/fonts/BBHHegarty-Regular.ttf
+    - family: Fraunces
+      fonts:
+        - asset: assets/fonts/Fraunces-Variable.ttf
+    - family: IBM Plex Mono
+      fonts:
+        - asset: assets/fonts/IBMPlexMono-Medium.ttf
   assets:
     - assets/images/
+    - assets/fonts/Fraunces-OFL.txt
+    - assets/fonts/IBMPlexMono-OFL.txt
+  shaders:
+    - shaders/nav_lens.frag
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

@@ -1,136 +1,55 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'package:flutter/material.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
-import 'package:http/http.dart' as http;
+
+import 'package:FocusFlow/services/ai/ai_chat_service.dart';
+import 'package:FocusFlow/services/localization_service.dart';
 import 'package:FocusFlow/views/app_shell.dart';
+import 'package:FocusFlow/views/widgets/ai_answer.dart';
+import 'package:FocusFlow/views/widgets/ai_waiting_indicator.dart';
+import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
+import 'package:flutter/material.dart';
 
-// Fixes LaTeX formatting so gpt_markdown can render it correctly.
-String _fixLatex(String text) {
-  // 1. Normalise \[...\] block math → $$...$$
-  text = text.replaceAllMapped(
-    RegExp(r'\\\[(.*?)\\\]', dotAll: true),
-    (m) => '\n\$\$${m[1]!.trim()}\$\$\n',
-  );
-
-  // 2. Collapse multiline $$...$$ onto one line
-  text = text.replaceAllMapped(
-    RegExp(r'\$\$(.*?)\$\$', dotAll: true),
-    (m) {
-      final inner = m[1]!.replaceAll('\n', ' ').trim();
-      return '\n\$\$$inner\$\$\n';
+Stream<String> _studyReply(
+  AiChatService service,
+  String prompt,
+  Completer<void> abort, {
+  bool jsonOutput = false,
+}) => service.replyWithFallback(
+  [
+    {
+      'role': 'user',
+      'parts': <Map<String, Object>>[
+        {'text': prompt},
+      ],
     },
-  );
+  ],
+  abortTrigger: abort.future,
+  isCancelled: () => abort.isCompleted,
+  jsonOutput: jsonOutput,
+);
 
-  // 3. Normalise \(...\) inline math
-  text = text.replaceAllMapped(
-    RegExp(r'\\\((.*?)\\\)', dotAll: true),
-    (m) {
-      final inner = m[1]!.replaceAll('\n', ' ').trim();
-      return '\\($inner\\)';
-    },
-  );
-
-  // 4. Unicode to LaTeX macro safety net
-  text = text.replaceAll('ℏ', r'\hbar ');
-  text = text.replaceAll('∂', r'\partial ');
-  text = text.replaceAll('Ψ', r'\Psi ');
-  text = text.replaceAll('Ĥ', r'\hat{H} ');
-  text = text.replaceAll('×', r'\times ');
-  text = text.replaceAll('÷', r'\div ');
-  text = text.replaceAll('π', r'\pi ');
-  text = text.replaceAll('θ', r'\theta ');
-  text = text.replaceAll('°', r'^\circ');
-
-  // 5. The "flutter_math_fork" Crash Preventer (NEW)
-  // Strips \vec and \hat because missing font glyphs cause the package to crash
-  // and output raw text.
-  text = text.replaceAllMapped(RegExp(r'\\vec\{([^}]+)\}'), (m) => m[1]!); // \vec{r} -> r
-  text = text.replaceAllMapped(RegExp(r'\\hat\{([^}]+)\}'), (m) => m[1]!); // \hat{H} -> H
-  text = text.replaceAllMapped(RegExp(r'\\vec\s+([a-zA-Z])'), (m) => m[1]!); // \vec r -> r
-  text = text.replaceAllMapped(RegExp(r'\\hat\s+([a-zA-Z])'), (m) => m[1]!); // \hat H -> H
-  
-  // Clean up any remaining problematic commands
-  text = text.replaceAll(r'\mathbf', ''); 
-  text = text.replaceAll(r'\hbar\frac', r'\hbar \frac'); 
-
-  // 6. Collapse triple+ newlines
-  text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n');
-
-  return text;
+List<Map<String, dynamic>> _studyItems(String response) {
+  final decoded = jsonDecode(response);
+  final items = decoded is Map ? decoded['items'] : null;
+  if (items is! List ||
+      items.isEmpty ||
+      items.any((item) => item is! Map<String, dynamic>)) {
+    throw const FormatException('Invalid study response.');
+  }
+  return List<Map<String, dynamic>>.from(items);
 }
 
-// ─── Paste the same Gemini API key used in ai_agent_view.dart ────────────────
-const String _geminiApiKey = 'API_KEY';
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// GEMINI HELPER
-// ═══════════════════════════════════════════════════════════════════════════════
-
-Future<String> _callGemini(String prompt,
-    {int maxTokens = 1500, double temp = 0.7, bool expectJson = false}) async {
-  final url = Uri.parse(
-    'https://generativelanguage.googleapis.com/v1beta/models/'
-    'gemini-2.5-flash-lite:generateContent?key=$_geminiApiKey',
-  );
-
-  final body = jsonEncode({
-    'contents': [
-      {
-        'role': 'user',
-        'parts': [
-          {'text': prompt}
-        ],
-      }
-    ],
-    'generationConfig': {
-      'temperature': temp,
-      'maxOutputTokens': maxTokens,
-      if (expectJson) 'responseMimeType': 'application/json',
-    },
-  });
-
-  late http.Response response;
-  bool assigned = false;
-  for (int attempt = 1; attempt <= 3; attempt++) {
-    try {
-      response = await http
-          .post(url,
-              headers: {'Content-Type': 'application/json'}, body: body)
-          .timeout(const Duration(seconds: 45));
-      assigned = true;
-      break;
-    } catch (e) {
-      if (attempt == 3) rethrow;
-      await Future.delayed(Duration(seconds: attempt * 2));
-    }
-  }
-  if (!assigned) {
-    throw Exception('Failed to get Gemini response after 3 retries (timeout/network)');
-  }
-
-  if (response.statusCode == 503) {
-    throw Exception('Gemini service temporarily unavailable (503). Wait 1-2 min and retry. Check quota at https://aistudio.google.com/app/apikey.');
-  }
-  if (response.statusCode == 429) {
-    throw Exception('Gemini rate limit exceeded (429). Wait 1 min and retry.');
-  }
-  if (response.statusCode != 200) {
-    throw Exception('Gemini error ${response.statusCode}');
-  }
-
-  final data = jsonDecode(response.body);
-  return (data['candidates'][0]['content']['parts'][0]['text'] as String)
-      .trim();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// ROOT SCREEN
-// ═══════════════════════════════════════════════════════════════════════════════
+String _studyError(Object error) => error is AiChatException
+    ? error.message
+    : error is FormatException
+    ? 'The AI returned an invalid study set. Try generating it again.'
+    : 'Could not generate study material. Try again.';
 
 class StudyBuddyView extends StatefulWidget {
-  const StudyBuddyView({super.key});
+  const StudyBuddyView({super.key, this.service = const AiChatService()});
+
+  final AiChatService service;
 
   @override
   State<StudyBuddyView> createState() => _StudyBuddyViewState();
@@ -155,65 +74,49 @@ class _StudyBuddyViewState extends State<StudyBuddyView>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: FF.bg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: FF.bg,
         elevation: 0,
-        title: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF3DDC84), Color(0xFF4F8EF7)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.school_rounded,
-                  color: Colors.white, size: 18),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Study Buddy',
-                  style: TextStyle(
-                    color: FF.textPri,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 20,
-                  ),
-                ),
-                Text('Powered by Gemini 1.5 Flash',
-                    style: TextStyle(color: FF.textSec, fontSize: 11)),
-              ],
-            ),
-          ],
-        ),
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: FF.accent,
-          labelColor: FF.accent,
-          unselectedLabelColor: FF.textSec,
-          labelStyle:
-              const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          tabs: const [
-            Tab(icon: Icon(Icons.style_rounded, size: 18), text: 'Flashcards'),
-            Tab(icon: Icon(Icons.quiz_rounded, size: 18), text: 'Quiz'),
-            Tab(icon: Icon(Icons.notes_rounded, size: 18), text: 'Notes'),
-          ],
+        title: Text(
+          LocalizationService.t('study_buddy'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: FF.display(25),
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: const [
-          FlashcardsTab(),
-          QuizTab(),
-          NotesTab(),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: AnimatedBuilder(
+              animation: _tabController,
+              builder: (context, _) => GlassSegmentedControl(
+                selectedIndex: _tabController.index,
+                segments: const [
+                  GlassSegment('Flashcards', icon: Icons.style_rounded),
+                  GlassSegment('Quiz', icon: Icons.quiz_rounded),
+                  GlassSegment('Notes', icon: Icons.notes_rounded),
+                ],
+                onSelected: (index) {
+                  final reducedMotion = MediaQuery.disableAnimationsOf(context);
+                  _tabController.animateTo(
+                    index,
+                    duration: reducedMotion ? Duration.zero : null,
+                  );
+                },
+              ),
+            ),
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                FlashcardsTab(service: widget.service),
+                QuizTab(service: widget.service),
+                NotesTab(service: widget.service),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -237,7 +140,6 @@ class _TopicInput extends StatelessWidget {
     required this.onGenerate,
   });
 
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -253,8 +155,10 @@ class _TopicInput extends StatelessWidget {
                 hintStyle: TextStyle(color: FF.textSec, fontSize: 14),
                 filled: true,
                 fillColor: FF.card,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide(color: FF.divider),
@@ -271,34 +175,47 @@ class _TopicInput extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            child: ElevatedButton(
-              onPressed: loading ? null : onGenerate,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: FF.accent,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-                elevation: 0,
+          ElevatedButton(
+            onPressed: loading ? null : onGenerate,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: FF.accentFill,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
-              child: loading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2))
-                  : const Row(
-                      children: [
-                        Icon(Icons.auto_awesome_rounded, size: 16),
-                        SizedBox(width: 6),
-                        Text('Generate',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w700)),
-                      ],
-                    ),
+              elevation: 0,
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Visibility(
+                  visible: !loading,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, size: 16),
+                      SizedBox(width: 6),
+                      Text(
+                        'Generate',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (loading)
+                  Semantics(
+                    liveRegion: true,
+                    label: 'Generating study material',
+                    child: AiWaitingIndicator(color: FF.textSec),
+                  ),
+              ],
             ),
           ),
         ],
@@ -312,7 +229,9 @@ class _TopicInput extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class FlashcardsTab extends StatefulWidget {
-  const FlashcardsTab({super.key});
+  const FlashcardsTab({super.key, this.service = const AiChatService()});
+
+  final AiChatService service;
 
   @override
   State<FlashcardsTab> createState() => _FlashcardsTabState();
@@ -324,17 +243,20 @@ class _FlashcardsTabState extends State<FlashcardsTab> {
   int _current = 0;
   bool _flipped = false;
   bool _loading = false;
+  Completer<void>? _generation;
   String? _error;
 
   @override
   void dispose() {
+    _generation?.complete();
     _topicCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _generate() async {
     final topic = _topicCtrl.text.trim();
-    if (topic.isEmpty) return;
+    if (topic.isEmpty || _loading) return;
+    final generation = _generation = Completer<void>();
     setState(() {
       _loading = true;
       _error = null;
@@ -344,40 +266,51 @@ class _FlashcardsTabState extends State<FlashcardsTab> {
     });
 
     try {
-      final prompt = '''
+      final prompt =
+          '''
 Generate exactly 8 flashcards about: "$topic"
 
-Return ONLY a valid JSON array with no extra text, markdown, or explanation.
+Return a JSON object with a single "items" array. No markdown or commentary.
 Each item must have exactly two keys: "front" and "back".
 The "front" is a concise question or term (max 15 words).
 The "back" is a clear answer or definition (max 40 words).
 
 Example format:
-[
-  {"front": "What is photosynthesis?", "back": "The process by which plants use sunlight, water, and CO2 to produce oxygen and glucose."},
-  ...
-]
+{"items": [
+  {"front": "What is photosynthesis?", "back": "The process by which plants use sunlight, water, and CO2 to produce oxygen and glucose."}
+]}
 ''';
 
-      final raw = await _callGemini(prompt, maxTokens: 1200, temp: 0.5, expectJson: true);
-
-      final list = jsonDecode(raw) as List;
-
+      final raw = await _studyReply(
+        widget.service,
+        prompt,
+        generation,
+        jsonOutput: true,
+      ).join();
+      if (!mounted) return;
+      final cards = _studyItems(raw)
+          .map<Map<String, String>>(
+            (e) => {
+              'front': (e['front'] ?? e['question'] ?? '').toString().trim(),
+              'back': (e['back'] ?? e['answer'] ?? '').toString().trim(),
+            },
+          )
+          .where((c) => c['front']!.isNotEmpty && c['back']!.isNotEmpty)
+          .toList();
+      if (cards.isEmpty) throw const FormatException('Empty flashcards.');
       setState(() {
-        _cards = list
-            .map<Map<String, String>>((e) => {
-                  'front': (e['front'] ?? e['question'] ?? '').toString().trim(),
-                  'back':  (e['back']  ?? e['answer']   ?? '').toString().trim(),
-                })
-            .where((c) => c['front']!.isNotEmpty && c['back']!.isNotEmpty)
-            .toList();
+        _cards = cards;
         _loading = false;
       });
-    } catch (e) {
+    } catch (error) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        _error = _studyError(error);
       });
+    } finally {
+      if (!generation.isCompleted) generation.complete();
+      _generation = null;
     }
   }
 
@@ -408,8 +341,10 @@ Example format:
         if (_error != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('⚠️ $_error',
-                style: TextStyle(color: FF.danger, fontSize: 12)),
+            child: Text(
+              '⚠️ $_error',
+              style: TextStyle(color: FF.danger, fontSize: 12),
+            ),
           ),
         if (_cards.isNotEmpty) ...[
           Padding(
@@ -420,9 +355,10 @@ Example format:
                 Text(
                   'Card ${_current + 1} of ${_cards.length}',
                   style: TextStyle(
-                      color: FF.textSec,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600),
+                    color: FF.textSec,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 Text(
                   'Tap card to reveal answer',
@@ -448,18 +384,25 @@ Example format:
             child: GestureDetector(
               onTap: () => setState(() => _flipped = !_flipped),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 16,
+                ),
                 child: _FlipCard(
                   front: _cards[_current]['front']!,
-                  back:  _cards[_current]['back']!,
+                  back: _cards[_current]['back']!,
                   flipped: _flipped,
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            padding: EdgeInsets.fromLTRB(
+              24,
+              0,
+              24,
+              MediaQuery.paddingOf(context).bottom + 24,
+            ),
             child: Row(
               children: [
                 Expanded(
@@ -472,7 +415,8 @@ Example format:
                       side: BorderSide(color: FF.divider),
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
                 ),
@@ -481,14 +425,18 @@ Example format:
                   child: ElevatedButton.icon(
                     onPressed: _next,
                     icon: const Text('Next'),
-                    label: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                    label: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                    ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: FF.accent,
+                      backgroundColor: FF.accentFill,
                       foregroundColor: Colors.white,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
                 ),
@@ -496,10 +444,12 @@ Example format:
             ),
           ),
         ] else if (!_loading)
-          Expanded(child: _EmptyPrompt(
-            icon: Icons.style_rounded,
-            label: 'Enter a topic above to generate flashcards',
-          )),
+          Expanded(
+            child: _EmptyPrompt(
+              icon: Icons.style_rounded,
+              label: 'Enter a topic above to generate flashcards',
+            ),
+          ),
       ],
     );
   }
@@ -530,9 +480,13 @@ class _FlipCardState extends State<_FlipCard>
   void initState() {
     super.initState();
     _ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 400));
-    _anim = Tween<double>(begin: 0, end: 1).animate(
-        CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
+    _anim = Tween<double>(
+      begin: 0,
+      end: 1,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
   }
 
   @override
@@ -571,12 +525,12 @@ class _FlipCardState extends State<_FlipCard>
             decoration: BoxDecoration(
               gradient: isFront
                   ? LinearGradient(
-                      colors: [FF.card, FF.surface],
+                      colors: [FF.surface, FF.accentSoft],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     )
-                  : const LinearGradient(
-                      colors: [Color(0xFF4F8EF7), Color(0xFF3DDC84)],
+                  : LinearGradient(
+                      colors: [FF.accentFill, const Color(0xFF875792)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -584,11 +538,10 @@ class _FlipCardState extends State<_FlipCard>
               border: isFront ? Border.all(color: FF.divider) : null,
               boxShadow: [
                 BoxShadow(
-                  color: (isFront ? FF.accent : const Color(0xFF3DDC84))
-                      .withOpacity(0.15),
+                  color: (isFront ? FF.accent : FF.purple).withOpacity(0.15),
                   blurRadius: 20,
                   offset: const Offset(0, 8),
-                )
+                ),
               ],
             ),
             child: Center(
@@ -657,7 +610,9 @@ class QuizQuestion {
 }
 
 class QuizTab extends StatefulWidget {
-  const QuizTab({super.key});
+  const QuizTab({super.key, this.service = const AiChatService()});
+
+  final AiChatService service;
 
   @override
   State<QuizTab> createState() => _QuizTabState();
@@ -672,17 +627,20 @@ class _QuizTabState extends State<QuizTab> {
   int _score = 0;
   bool _finished = false;
   bool _loading = false;
+  Completer<void>? _generation;
   String? _error;
 
   @override
   void dispose() {
+    _generation?.complete();
     _topicCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _generate() async {
     final topic = _topicCtrl.text.trim();
-    if (topic.isEmpty) return;
+    if (topic.isEmpty || _loading) return;
+    final generation = _generation = Completer<void>();
     setState(() {
       _loading = true;
       _error = null;
@@ -695,10 +653,11 @@ class _QuizTabState extends State<QuizTab> {
     });
 
     try {
-      final prompt = '''
+      final prompt =
+          '''
 Generate exactly 6 multiple-choice quiz questions about: "$topic"
 
-Return ONLY a valid JSON array with no extra text, markdown, or explanation.
+Return a JSON object with a single "items" array. No markdown or commentary.
 Each item must have:
   - "question": the question string (max 20 words)
   - "options": array of exactly 4 answer strings (keep each under 12 words)
@@ -706,37 +665,59 @@ Each item must have:
   - "explanation": one sentence explaining why the correct answer is right (max 30 words)
 
 Example:
-[
+{"items": [
   {
     "question": "What organelle performs photosynthesis?",
     "options": ["Mitochondria", "Chloroplast", "Nucleus", "Ribosome"],
     "correct": 1,
     "explanation": "Chloroplasts contain chlorophyll that absorbs sunlight to drive the photosynthesis reaction."
   }
-]
+]}
 ''';
 
-      final raw = await _callGemini(prompt, maxTokens: 1500, temp: 0.4, expectJson: true);
-
-      final list = jsonDecode(raw) as List;
-
+      final raw = await _studyReply(
+        widget.service,
+        prompt,
+        generation,
+        jsonOutput: true,
+      ).join();
+      if (!mounted) return;
+      final questions = _studyItems(raw).map((item) {
+        final options = item['options'];
+        final correct = item['correct'];
+        final question = item['question'];
+        if (options is! List ||
+            options.length != 4 ||
+            options.any(
+              (option) => option is! String || option.trim().isEmpty,
+            ) ||
+            correct is! int ||
+            correct < 0 ||
+            correct >= options.length ||
+            question is! String ||
+            question.trim().isEmpty) {
+          throw const FormatException('Invalid quiz question.');
+        }
+        return QuizQuestion(
+          question: question,
+          options: List<String>.from(options),
+          correctIndex: correct,
+          explanation: (item['explanation'] ?? '').toString(),
+        );
+      }).toList();
       setState(() {
-        _questions = list.map<QuizQuestion>((e) {
-          final opts = List<String>.from(e['options'] as List);
-          return QuizQuestion(
-            question: (e['question'] ?? '').toString(),
-            options: opts,
-            correctIndex: (e['correct'] as num).toInt(),
-            explanation: (e['explanation'] ?? '').toString(),
-          );
-        }).toList();
+        _questions = questions;
         _loading = false;
       });
-    } catch (e) {
+    } catch (error) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        _error = _studyError(error);
       });
+    } finally {
+      if (!generation.isCompleted) generation.complete();
+      _generation = null;
     }
   }
 
@@ -784,8 +765,10 @@ Example:
         if (_error != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('⚠️ $_error',
-                style: TextStyle(color: FF.danger, fontSize: 12)),
+            child: Text(
+              '⚠️ $_error',
+              style: TextStyle(color: FF.danger, fontSize: 12),
+            ),
           ),
         if (_questions.isNotEmpty && !_finished) ...[
           Padding(
@@ -796,13 +779,16 @@ Example:
                 Text(
                   'Question ${_current + 1}/${_questions.length}',
                   style: TextStyle(
-                      color: FF.textSec,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600),
+                    color: FF.textSec,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: FF.success.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(20),
@@ -810,9 +796,10 @@ Example:
                   child: Text(
                     'Score: $_score',
                     style: TextStyle(
-                        color: FF.success,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700),
+                      color: FF.success,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ],
@@ -832,7 +819,12 @@ Example:
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                _answered ? 16 : MediaQuery.paddingOf(context).bottom + 16,
+              ),
               child: _QuizCard(
                 question: _questions[_current],
                 selected: _selected,
@@ -843,25 +835,33 @@ Example:
           ),
           if (_answered)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                MediaQuery.paddingOf(context).bottom + 24,
+              ),
               child: SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _next,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: FF.accent,
+                    backgroundColor: FF.accentFill,
                     foregroundColor: Colors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                   child: Text(
                     _current + 1 >= _questions.length
                         ? 'See Results'
                         : 'Next Question',
                     style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w700),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -876,10 +876,12 @@ Example:
             ),
           )
         else if (!_loading)
-          Expanded(child: _EmptyPrompt(
-            icon: Icons.quiz_rounded,
-            label: 'Enter a topic above to generate a quiz',
-          )),
+          Expanded(
+            child: _EmptyPrompt(
+              icon: Icons.quiz_rounded,
+              label: 'Enter a topic above to generate a quiz',
+            ),
+          ),
       ],
     );
   }
@@ -906,11 +908,7 @@ class _QuizCard extends StatelessWidget {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: FF.card,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: FF.divider),
-          ),
+          decoration: FF.panel(context, radius: 18),
           child: Text(
             question.question,
             style: TextStyle(
@@ -930,18 +928,18 @@ class _QuizCard extends StatelessWidget {
 
           if (answered) {
             if (i == question.correctIndex) {
-              bg     = FF.success.withOpacity(0.12);
+              bg = FF.success.withOpacity(0.12);
               border = FF.success;
-              text   = FF.success;
-              icon   = Icons.check_circle_rounded;
+              text = FF.success;
+              icon = Icons.check_circle_rounded;
             } else if (i == selected) {
-              bg     = FF.danger.withOpacity(0.12);
+              bg = FF.danger.withOpacity(0.12);
               border = FF.danger;
-              text   = FF.danger;
-              icon   = Icons.cancel_rounded;
+              text = FF.danger;
+              icon = Icons.cancel_rounded;
             }
           } else if (selected == i) {
-            bg     = FF.accentSoft;
+            bg = FF.accentSoft;
             border = FF.accent;
           }
 
@@ -950,8 +948,7 @@ class _QuizCard extends StatelessWidget {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               margin: const EdgeInsets.only(bottom: 10),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: BorderRadius.circular(14),
@@ -1050,21 +1047,26 @@ class _QuizResults extends StatelessWidget {
     final emoji = pct == 1.0
         ? '🏆'
         : pct >= 0.7
-            ? '🎉'
-            : pct >= 0.5
-                ? '😊'
-                : '📚';
+        ? '🎉'
+        : pct >= 0.5
+        ? '😊'
+        : '📚';
     final msg = pct == 1.0
         ? 'Perfect score!'
         : pct >= 0.7
-            ? 'Great job!'
-            : pct >= 0.5
-                ? 'Good effort!'
-                : 'Keep studying!';
+        ? 'Great job!'
+        : pct >= 0.5
+        ? 'Good effort!'
+        : 'Keep studying!';
 
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          32,
+          32,
+          32,
+          MediaQuery.paddingOf(context).bottom + 32,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1073,9 +1075,10 @@ class _QuizResults extends StatelessWidget {
             Text(
               msg,
               style: TextStyle(
-                  color: FF.textPri,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800),
+                color: FF.textPri,
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -1115,12 +1118,13 @@ class _QuizResults extends StatelessWidget {
                 icon: const Icon(Icons.replay_rounded, size: 18),
                 label: const Text('Retry Same Quiz'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: FF.accent,
+                  backgroundColor: FF.accentFill,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
               ),
             ),
@@ -1136,7 +1140,8 @@ class _QuizResults extends StatelessWidget {
                   side: BorderSide(color: FF.divider),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
               ),
             ),
@@ -1152,7 +1157,9 @@ class _QuizResults extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class NotesTab extends StatefulWidget {
-  const NotesTab({super.key});
+  const NotesTab({super.key, this.service = const AiChatService()});
+
+  final AiChatService service;
 
   @override
   State<NotesTab> createState() => _NotesTabState();
@@ -1162,6 +1169,7 @@ class _NotesTabState extends State<NotesTab> {
   final _topicCtrl = TextEditingController();
   String _notes = '';
   bool _loading = false;
+  Completer<void>? _generation;
   String? _error;
   String _style = 'Summary';
 
@@ -1169,13 +1177,15 @@ class _NotesTabState extends State<NotesTab> {
 
   @override
   void dispose() {
+    _generation?.complete();
     _topicCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _generate() async {
     final topic = _topicCtrl.text.trim();
-    if (topic.isEmpty) return;
+    if (topic.isEmpty || _loading) return;
+    final generation = _generation = Completer<void>();
     setState(() {
       _loading = true;
       _error = null;
@@ -1184,41 +1194,49 @@ class _NotesTabState extends State<NotesTab> {
 
     try {
       final styleInstruction = switch (_style) {
-        'Summary'      => 'Write a clear, well-structured summary with 3-4 short paragraphs covering the key concepts.',
-        'Bullet Points'=> 'Write organized bullet-point notes using • for main points and  – for sub-points. Group related points under bold headings.',
-        'Mind Map'     => 'Create a text-based mind map. Put the central topic at the top, then use indented levels (→, ••, --) to show branches and sub-branches of related concepts.',
-        'Study Sheet'  => 'Create a structured study sheet with sections: KEY CONCEPTS, IMPORTANT FACTS, DEFINITIONS, and REMEMBER THIS. Use clear headings.',
+        'Summary' =>
+          'Write a clear, well-structured summary with 3-4 short paragraphs covering the key concepts.',
+        'Bullet Points' =>
+          'Write organized bullet-point notes using • for main points and  – for sub-points. Group related points under bold headings.',
+        'Mind Map' =>
+          'Create a text-based mind map. Put the central topic at the top, then use indented levels (→, ••, --) to show branches and sub-branches of related concepts.',
+        'Study Sheet' =>
+          'Create a structured study sheet with sections: KEY CONCEPTS, IMPORTANT FACTS, DEFINITIONS, and REMEMBER THIS. Use clear headings.',
         _ => 'Write clear, concise notes.',
       };
 
-      final prompt = '''
+      final prompt =
+          '''
 Create study notes about: "$topic"
 
 Format: $_style
 $styleInstruction
 
-MATH FORMATTING (follow strictly):
-- Inline math: use \\( and \\)  e.g. \\(E = mc^2\\)
-- Block math: use \$\$ and \$\$  e.g. \$\$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}\$\$
-- CRITICAL: Add spaces between all LaTeX commands (e.g., write \\hbar \\frac instead of \\hbar\\frac).
-- CRITICAL: DO NOT use accents like \\vec, \\hat, or \\mathbf. Just use standard variables (e.g., write H instead of \\hat{H}, write r instead of \\vec{r}).
-- Use pure LaTeX macros for all symbols (e.g., \\hbar, \\partial, \\Psi). DO NOT use raw Unicode. 
-- Never use bare dollar signs like \$E\$ — always use \\(E\\)
-
 Keep under 400 words. Student-friendly, accurate, easy to review.
 Do not add preamble — start content directly.
 ''';
 
-      final result = await _callGemini(prompt, maxTokens: 1000, temp: 0.6);
+      final notes = StringBuffer();
+      await for (final chunk in _studyReply(
+        widget.service,
+        prompt,
+        generation,
+      )) {
+        if (!mounted) return;
+        notes.write(chunk);
+        setState(() => _notes = notes.toString());
+      }
+      if (!mounted) return;
+      setState(() => _loading = false);
+    } catch (error) {
+      if (!mounted) return;
       setState(() {
-        _notes = result;
         _loading = false;
+        _error = _studyError(error);
       });
-    } catch (e) {
-      setState(() {
-        _loading = false;
-        _error = e.toString();
-      });
+    } finally {
+      if (!generation.isCompleted) generation.complete();
+      _generation = null;
     }
   }
 
@@ -1232,58 +1250,36 @@ Do not add preamble — start content directly.
           loading: _loading,
           onGenerate: _generate,
         ),
-        // Style picker
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: _styles.map((s) {
-                final sel = s == _style;
-                return GestureDetector(
-                  onTap: () => setState(() => _style = s),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: sel ? FF.accent : FF.card,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: sel ? FF.accent : FF.divider),
-                    ),
-                    child: Text(
-                      s,
-                      style: TextStyle(
-                        color: sel ? Colors.white : FF.textSec,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
+          child: GlassSegmentedControl(
+            selectedIndex: _styles.indexOf(_style),
+            enabled: !_loading,
+            segments: [for (final style in _styles) GlassSegment(style)],
+            onSelected: (index) => setState(() => _style = _styles[index]),
           ),
         ),
         if (_error != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('⚠️ $_error',
-                style: TextStyle(color: FF.danger, fontSize: 12)),
+            child: Text(
+              '⚠️ $_error',
+              style: TextStyle(color: FF.danger, fontSize: 12),
+            ),
           ),
         if (_notes.isNotEmpty)
           Expanded(
             child: Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: FF.card,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: FF.divider),
-              ),
+              margin: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: FF.panel(context, radius: 18),
+              clipBehavior: Clip.antiAlias,
               child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  MediaQuery.paddingOf(context).bottom + 20,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1291,7 +1287,9 @@ Do not add preamble — start content directly.
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: FF.accentSoft,
                             borderRadius: BorderRadius.circular(8),
@@ -1308,32 +1306,24 @@ Do not add preamble — start content directly.
                         const Spacer(),
                         Text(
                           _topicCtrl.text.trim(),
-                          style: TextStyle(
-                              color: FF.textSec, fontSize: 11),
+                          style: TextStyle(color: FF.textSec, fontSize: 11),
                         ),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    SelectionArea(
-                      child: GptMarkdown(
-                        _fixLatex(_notes),
-                        style: TextStyle(
-                          color: FF.textPri,
-                          fontSize: 14,
-                          height: 1.7,
-                        ),
-                      ),
-                    ),
+                    AiAnswer(_notes, streaming: _loading || _error != null),
                   ],
                 ),
               ),
             ),
           )
         else if (!_loading)
-          Expanded(child: _EmptyPrompt(
-            icon: Icons.notes_rounded,
-            label: 'Pick a style, enter a topic, and generate notes',
-          )),
+          Expanded(
+            child: _EmptyPrompt(
+              icon: Icons.notes_rounded,
+              label: 'Pick a style, enter a topic, and generate notes',
+            ),
+          ),
       ],
     );
   }

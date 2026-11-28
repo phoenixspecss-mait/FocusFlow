@@ -1,32 +1,36 @@
 import 'dart:async';
-import 'package:firebase_database/firebase_database.dart';
-import 'package:flutter/material.dart';
+
+import 'package:FocusFlow/services/auth/alternative_sign_in_service.dart';
 import 'package:FocusFlow/services/auth/auth_exceptions.dart';
 import 'package:FocusFlow/services/auth/auth_service.dart';
+import 'package:FocusFlow/views/widgets/entry_surface.dart';
+import 'package:FocusFlow/views/widgets/focusflow_wordmark.dart';
+import 'package:FocusFlow/views/widgets/phone_sign_in_dialog.dart';
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class Register_Login_View extends StatefulWidget {
   const Register_Login_View({super.key});
+
   @override
   State<Register_Login_View> createState() => _FocusFlowState();
 }
 
 class _FocusFlowState extends State<Register_Login_View> {
-  late final TextEditingController _name;
-  late final TextEditingController _email;
-  late final TextEditingController _password;
+  final _alternativeSignIn = AlternativeSignInService();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
   bool _loading = false;
+  bool _hidePassword = true;
+  bool _googleLoading = false;
+  bool _phoneOpen = false;
+  String? _error;
 
-  @override
-  void initState() {
-    _name     = TextEditingController();
-    _email    = TextEditingController();
-    _password = TextEditingController();
-    super.initState();
-  }
+  bool get _busy => _loading || _googleLoading || _phoneOpen;
 
   @override
   void dispose() {
-    _name.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
@@ -34,118 +38,265 @@ class _FocusFlowState extends State<Register_Login_View> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF1a1a2e),
-      body: SingleChildScrollView(
-        child: Column(children: [
-          Image.asset('assets/images/ic_launcher_foreground.png'),
-          const Padding(padding: EdgeInsets.all(22)),
-          const Text(
-            "'Your future self is watching'",
-            style: TextStyle(
-                fontFamily: 'medifont2', fontSize: 20,
-                color: Colors.white, fontStyle: FontStyle.italic),
-          ),
-          const Padding(padding: EdgeInsets.all(7)),
-          const Text("Welcome. Leave the noise outside",
-              style: TextStyle(color: Colors.white, fontFamily: "medifont2")),
-          const Padding(padding: EdgeInsets.all(15)),
-          Row(children: [
-            Expanded(child: Divider(color: Colors.white, thickness: 1, indent: 10, endIndent: 10)),
-            const Text("Login or Sign Up", style: TextStyle(color: Colors.white)),
-            Expanded(child: Divider(color: Colors.white, thickness: 1, indent: 10, endIndent: 10)),
-          ]),
-          const Padding(padding: EdgeInsets.all(10)),
-          // ── Name field (new) ──
-          _buildField(controller: _name,    hint: 'Your name',         icon: Icons.person_outline),
-          const Padding(padding: EdgeInsets.all(6)),
-          _buildField(controller: _email,   hint: 'Enter your email',  icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress),
-          const Padding(padding: EdgeInsets.all(6)),
-          _buildField(controller: _password, hint: 'Enter password',   icon: Icons.lock_outline,
-              obscureText: true),
-          const Padding(padding: EdgeInsets.all(20)),
-          _loading
-              ? const CircularProgressIndicator(color: Color(0xFF4F8EF7))
-              : TextButton(
-                  onPressed: _handleSubmit,
-                  style: TextButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F8EF7),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  child: const Text('Log In / Sign Up',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+    return EntryBackdrop(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 860;
+          final gutter = wide ? 40.0 : 20.0;
+          final formGap = wide
+              ? ((constraints.maxHeight - 550) * 0.26).clamp(36.0, 78.0)
+              : ((constraints.maxHeight - 500) * 0.27).clamp(28.0, 100.0);
+          final form = GlassSurface(
+            child: Padding(
+              padding: EdgeInsets.all(wide ? 28 : 16),
+              child: _buildAuthForm(context),
+            ),
+          );
+          return SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 28),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: wide ? 1040 : 410),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FocusFlowWordmark(compact: true),
+                    ),
+                    const SizedBox(height: 16),
+                    Divider(height: 1, color: EntryPalette.line),
+                    SizedBox(height: formGap),
+                    if (wide)
+                      Row(
+                        children: [
+                          const Expanded(flex: 6, child: _LoginIntro()),
+                          const SizedBox(width: 72),
+                          Expanded(flex: 5, child: form),
+                        ],
+                      )
+                    else
+                      form,
+                  ],
                 ),
-          const SizedBox(height: 40),
-        ]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildAuthForm(BuildContext context) {
+    final showGoogle = AlternativeSignInService.supportsGoogle;
+    final showPhone = AlternativeSignInService.supportsPhone;
+    return AutofillGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text('Sign in', style: EntryPalette.display(52)),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Use your email to sign in or create an account.',
+            style: EntryPalette.body,
+          ),
+          const SizedBox(height: 28),
+          _buildField(
+            controller: _email,
+            label: 'Email address',
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+          ),
+          const SizedBox(height: 16),
+          _buildField(
+            controller: _password,
+            label: 'Password',
+            isPassword: true,
+            autofillHints: const [AutofillHints.password],
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                style: TextStyle(
+                  color: EntryPalette.error,
+                  fontSize: 14,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          FilledButton(
+            style: EntryPalette.primaryButton(context, loading: _loading),
+            onPressed: _busy ? null : _handleSubmit,
+            child: Row(
+              children: [
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Text(
+                    _loading ? 'Signing in…' : 'Continue with email',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                if (_loading)
+                  const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
+                else
+                  const Icon(Icons.arrow_forward_rounded, size: 18),
+              ],
+            ),
+          ),
+          if (showGoogle || showPhone) ...[
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(child: Divider(color: EntryPalette.line)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'or',
+                    style: TextStyle(
+                      color: EntryPalette.secondary,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                Expanded(child: Divider(color: EntryPalette.line)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                if (showGoogle)
+                  Expanded(
+                    child: _AlternativeLoginButton(
+                      label: 'Google',
+                      onPressed: _busy ? null : _handleGoogleSignIn,
+                      loading: _googleLoading,
+                      icon: Image.asset(
+                        'assets/images/google_sign_in_mark.png',
+                        width: 18,
+                        height: 18,
+                        fit: BoxFit.contain,
+                        excludeFromSemantics: true,
+                      ),
+                    ),
+                  ),
+                if (showGoogle && showPhone) const SizedBox(width: 12),
+                if (showPhone)
+                  Expanded(
+                    child: _AlternativeLoginButton(
+                      label: 'Phone',
+                      onPressed: _busy ? null : _handlePhoneSignIn,
+                      icon: const Icon(Icons.phone_outlined, size: 18),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
 
   Widget _buildField({
     required TextEditingController controller,
-    required String hint,
-    required IconData icon,
-    bool obscureText = false,
+    required String label,
+    required List<String> autofillHints,
+    bool isPassword = false,
     TextInputType keyboardType = TextInputType.text,
   }) {
-    return SizedBox(
-      width: 350,
-      child: TextField(
-        controller: controller,
-        obscureText: obscureText,
-        keyboardType: keyboardType,
-        style: const TextStyle(color: Colors.white, fontSize: 18),
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: Colors.white.withOpacity(0.05),
-          hintText: hint,
-          hintStyle: const TextStyle(color: Colors.white54),
-          prefixIcon: Icon(icon, color: Colors.white54, size: 20),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: Colors.white, width: 1.5),
-          ),
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: EntryPalette.fieldBorder),
+    );
+
+    return TextField(
+      controller: controller,
+      enabled: !_busy,
+      obscureText: isPassword && _hidePassword,
+      autocorrect: false,
+      enableSuggestions: !isPassword,
+      keyboardType: keyboardType,
+      autofillHints: autofillHints,
+      textInputAction: isPassword ? TextInputAction.done : TextInputAction.next,
+      onChanged: (_) {
+        if (_error != null) setState(() => _error = null);
+      },
+      onSubmitted: isPassword ? (_) => _handleSubmit() : null,
+      style: EntryPalette.body.copyWith(color: EntryPalette.ink, height: 1.2),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: EntryPalette.body.copyWith(fontSize: 15, height: 1.2),
+        floatingLabelStyle: TextStyle(color: EntryPalette.accent),
+        suffixIcon: isPassword
+            ? IconButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _hidePassword = !_hidePassword),
+                tooltip: _hidePassword ? 'Show password' : 'Hide password',
+                icon: Icon(
+                  _hidePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 21,
+                ),
+                color: EntryPalette.accent,
+              )
+            : null,
+        filled: true,
+        fillColor: EntryPalette.surface,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: 17,
+        ),
+        border: border,
+        enabledBorder: border,
+        focusedBorder: border.copyWith(
+          borderSide: BorderSide(color: EntryPalette.accent, width: 2),
         ),
       ),
     );
   }
 
   Future<void> _handleSubmit() async {
-    final email    = _email.text.trim();
+    if (_busy) return;
+    final email = _email.text.trim();
     final password = _password.text;
-    final name     = _name.text.trim();
 
     if (email.isEmpty || password.isEmpty) {
-      _showSnack("Please enter email and password", Colors.red);
+      _showError('Please enter email and password');
       return;
     }
 
-    setState(() => _loading = true);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _loading = true;
+    });
 
     try {
       // Try registering first
       await AuthService.firebase().createUser(email: email, password: password);
 
-      // Save name to Firebase if provided
-      final uid = AuthService.firebase().currentUser?.id;
-      if (uid != null && name.isNotEmpty) {
-        await FirebaseDatabase.instance.ref()
-            .child("users/$uid")
-            .update({"name": name});
-      }
-
       await AuthService.firebase().sendEmailVerification();
-      _showSnack("Verification email sent!", Colors.green);
       if (mounted) {
-        Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const VerifyEmailView()));
+        HapticFeedback.lightImpact();
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const VerifyEmailView()));
       }
     } on EmailAlreadyInUseException {
       // Already registered → try login
@@ -153,41 +304,173 @@ class _FocusFlowState extends State<Register_Login_View> {
         await AuthService.firebase().logIn(email: email, password: password);
         final user = await AuthService.firebase().getupdateduser();
         if (user.isEmailVeified) {
-          _showSnack("Welcome back!", Colors.green);
-          if (mounted) Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
+          _enterHome();
         } else {
           await AuthService.firebase().Logout();
-          _showSnack("Please verify your email first", Colors.orange);
+          _showError(
+            'Open the verification link in your email, then try again.',
+          );
         }
       } on WrongPassAuthException {
-        _showSnack("Incorrect password. Try again.", Colors.red);
+        _showError('Incorrect password. Try again.');
       } catch (_) {
-        _showSnack("Something went wrong. Try again.", Colors.red);
+        _showError('Something went wrong. Try again.');
       }
     } on WeakPassowrdExcetion {
-      _showSnack("Password must be at least 6 characters", Colors.red);
+      _showError('Password must be at least 6 characters');
     } on InvalidEmailException {
-      _showSnack("Please enter a valid email", Colors.red);
+      _showError('Please enter a valid email');
     } catch (_) {
-      _showSnack("Something went wrong. Try again.", Colors.red);
+      _showError('Something went wrong. Try again.');
     }
 
     if (mounted) setState(() => _loading = false);
   }
 
-  void _showSnack(String msg, Color color) {
+  Future<void> _handleGoogleSignIn() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _googleLoading = true;
+    });
+    try {
+      if (await _alternativeSignIn.signInWithGoogle()) _enterHome();
+    } on FirebaseAuthException catch (error) {
+      final message = switch (error.code) {
+        'google-android-configuration' =>
+          'Google sign-in setup is incomplete for this Android build. Use email or phone for now.',
+        'operation-not-allowed' || 'configuration-not-found' =>
+          'Google sign-in is unavailable for FocusFlow right now.',
+        'account-exists-with-different-credential' =>
+          'This email already has an account. Sign in with its original method.',
+        'network-request-failed' =>
+          'Check your internet connection and try again.',
+        _ => 'Couldn’t sign in with Google. Try again or use your email.',
+      };
+      _showError(message);
+    } catch (_) {
+      _showError('Couldn’t sign in with Google. Try again or use your email.');
+    } finally {
+      if (mounted) setState(() => _googleLoading = false);
+    }
+  }
+
+  Future<void> _handlePhoneSignIn() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _phoneOpen = true;
+    });
+    final signedIn = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PhoneSignInDialog(signIn: _alternativeSignIn),
+    );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      backgroundColor: color,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      margin: const EdgeInsets.all(12),
-    ));
+    setState(() => _phoneOpen = false);
+    if (signedIn == true) _enterHome();
+  }
+
+  void _enterHome() {
+    if (!mounted) return;
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
+  }
+
+  void _showError(String message) {
+    if (mounted) setState(() => _error = message);
   }
 }
 
-// ── Email verify screen (unchanged) ──────────────────────────────────────────
+class _LoginIntro extends StatelessWidget {
+  const _LoginIntro();
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassSurface(
+      tint: EntryPalette.artworkTint(const Color(0xFFF3E9D6)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(28, 20, 28, 30),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 4 / 3,
+              child: Image.asset(
+                'assets/images/onboarding_focus.webp',
+                fit: BoxFit.contain,
+                excludeFromSemantics: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Make room for focus.', style: EntryPalette.display(38)),
+            const SizedBox(height: 8),
+            Text(
+              'Plan your work, set a timer, and pick up where you left off.',
+              style: EntryPalette.body,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AlternativeLoginButton extends StatelessWidget {
+  const _AlternativeLoginButton({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.loading = false,
+  });
+
+  final String label;
+  final Widget icon;
+  final VoidCallback? onPressed;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: EntryPalette.ink,
+        backgroundColor: EntryPalette.surface,
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        side: BorderSide(color: EntryPalette.fieldBorder),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (loading)
+            SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(
+                color: EntryPalette.accent,
+                strokeWidth: 2,
+                semanticsLabel: 'Opening Google sign-in',
+              ),
+            )
+          else
+            icon,
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class VerifyEmailView extends StatefulWidget {
   const VerifyEmailView({super.key});
   @override
@@ -196,6 +479,7 @@ class VerifyEmailView extends StatefulWidget {
 
 class _VerifyEmailViewState extends State<VerifyEmailView> {
   Timer? _timer;
+  bool _checking = false;
 
   @override
   void initState() {
@@ -204,46 +488,75 @@ class _VerifyEmailViewState extends State<VerifyEmailView> {
   }
 
   @override
-  void dispose() { _timer?.cancel(); super.dispose(); }
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _check() async {
-    final user = AuthService.firebase().currentUser;
-    await AuthService.firebase().getupdateduser();
-    if (user?.isEmailVeified ?? false) {
-      _timer?.cancel();
-      if (mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          Navigator.of(context).pushReplacementNamed('/home');
-        });
+    if (_checking) return;
+    _checking = true;
+    try {
+      final user = await AuthService.firebase().getupdateduser();
+      if (mounted && user.isEmailVeified) {
+        _timer?.cancel();
+        Navigator.of(context).pushReplacementNamed('/home');
       }
+    } catch (_) {
+      // A temporary reload failure can be retried on the next tick.
+    } finally {
+      _checking = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF1a1a2e),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1a1a2e),
-        title: const Text('Verify Email', style: TextStyle(color: Colors.white)),
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
-      body: const Center(child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          CircularProgressIndicator(color: Color(0xFF4F8EF7)),
-          SizedBox(height: 24),
-          Text('Checking your verification status...',
-              style: TextStyle(color: Colors.white, fontSize: 16)),
-          SizedBox(height: 12),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: 40),
-            child: Text('Please click the link in the email we sent you.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white54)),
+    return EntryBackdrop(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 390),
+            child: GlassSurface(
+              child: Padding(
+                padding: const EdgeInsets.all(26),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const FocusFlowMark(size: 56),
+                    const SizedBox(height: 20),
+                    Text(
+                      'Verify your email',
+                      textAlign: TextAlign.center,
+                      style: EntryPalette.display(29),
+                    ),
+                    const SizedBox(height: 11),
+                    Text(
+                      'Open the link we sent to your email. This screen will check for verification automatically.',
+                      textAlign: TextAlign.center,
+                      style: EntryPalette.body,
+                    ),
+                    const SizedBox(height: 23),
+                    SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(
+                        color: EntryPalette.accent,
+                        strokeWidth: 2,
+                        semanticsLabel: 'Checking verification',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      child: const Text('Back'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ],
-      )),
+        ),
+      ),
     );
   }
 }

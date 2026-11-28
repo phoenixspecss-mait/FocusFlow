@@ -87,36 +87,45 @@ class SkeletonBox extends StatelessWidget {
   }
 }
 
-// ─── Progress View Skeleton ───────────────────────────────────────────────────
-
 class ProgressViewSkeleton extends StatelessWidget {
   const ProgressViewSkeleton({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return _Shimmer(
+    return Semantics(
+      label: 'Loading progress',
+      liveRegion: true,
+      excludeSemantics: true,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          MediaQuery.paddingOf(context).bottom + 24,
+        ),
         children: [
-          _skeletonCard(
-            child: Row(
+          _panel(
+            context,
+            child: const Row(
               children: [
                 SkeletonBox(width: 44, height: 44, radius: 12),
-                const SizedBox(width: 14),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SkeletonBox(width: 80, height: 10, radius: 6),
-                    const SizedBox(height: 6),
-                    SkeletonBox(width: 160, height: 18, radius: 8),
-                  ],
+                SizedBox(width: 14),
+                Expanded(
+                  child: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SkeletonBox(width: 80, height: 10, radius: 6),
+                      SizedBox(height: 6),
+                      SkeletonBox(width: 160, height: 18, radius: 8),
+                    ],
+                  ),
                 ),
-                const Spacer(),
+                SizedBox(width: 12),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     SkeletonBox(width: 30, height: 10, radius: 6),
-                    const SizedBox(height: 6),
+                    SizedBox(height: 6),
                     SkeletonBox(width: 60, height: 15, radius: 8),
                   ],
                 ),
@@ -124,21 +133,30 @@ class ProgressViewSkeleton extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          _skeletonCard(
-            child: Column(
+          _panel(
+            context,
+            child: const Column(
               children: [
                 SkeletonBox(width: 120, height: 10, radius: 6),
-                const SizedBox(height: 24),
-                Center(child: SkeletonBox(width: 200, height: 200, radius: 100)),
-                const SizedBox(height: 22),
+                SizedBox(height: 24),
+                Center(
+                  child: SkeletonBox(width: 200, height: 200, radius: 100),
+                ),
+                SizedBox(height: 22),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    SkeletonBox(width: 50, height: 12, radius: 6),
-                    const SizedBox(width: 22),
-                    SkeletonBox(width: 60, height: 12, radius: 6),
-                    const SizedBox(width: 22),
-                    SkeletonBox(width: 40, height: 12, radius: 6),
+                    Flexible(
+                      child: SkeletonBox(width: 50, height: 12, radius: 6),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: SkeletonBox(width: 60, height: 12, radius: 6),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: SkeletonBox(width: 40, height: 12, radius: 6),
+                    ),
                   ],
                 ),
               ],
@@ -147,38 +165,56 @@ class ProgressViewSkeleton extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(child: _skeletonCard(child: _diffCardSkeleton())),
+              Expanded(child: _panel(context, child: _diffCardSkeleton())),
               const SizedBox(width: 10),
-              Expanded(child: _skeletonCard(child: _diffCardSkeleton())),
+              Expanded(child: _panel(context, child: _diffCardSkeleton())),
               const SizedBox(width: 10),
-              Expanded(child: _skeletonCard(child: _diffCardSkeleton())),
+              Expanded(child: _panel(context, child: _diffCardSkeleton())),
             ],
           ),
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(child: _skeletonCard(child: _chipSkeleton())),
+              Expanded(
+                child: _panel(
+                  context,
+                  padding: const EdgeInsets.all(14),
+                  child: _chipSkeleton(),
+                ),
+              ),
               const SizedBox(width: 10),
-              Expanded(child: _skeletonCard(child: _chipSkeleton())),
+              Expanded(
+                child: _panel(
+                  context,
+                  padding: const EdgeInsets.all(14),
+                  child: _chipSkeleton(),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 14),
-          _skeletonCard(
-            child: Column(
+          _panel(
+            context,
+            child: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    SkeletonBox(width: 140, height: 10, radius: 6),
-                    SkeletonBox(width: 90, height: 10, radius: 6),
+                    Flexible(
+                      child: SkeletonBox(width: 140, height: 10, radius: 6),
+                    ),
+                    SizedBox(width: 12),
+                    Flexible(
+                      child: SkeletonBox(width: 90, height: 10, radius: 6),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                SizedBox(height: 6),
                 SkeletonBox(width: 80, height: 10, radius: 6),
-                const SizedBox(height: 16),
+                SizedBox(height: 16),
                 SkeletonBox(width: double.infinity, height: 95, radius: 10),
-                const SizedBox(height: 14),
+                SizedBox(height: 14),
                 SkeletonBox(width: 100, height: 10, radius: 6),
               ],
             ),
@@ -188,27 +224,39 @@ class ProgressViewSkeleton extends StatelessWidget {
     );
   }
 
-  Widget _diffCardSkeleton() => Column(
+  Widget _diffCardSkeleton() => const Column(
     children: [
       SkeletonBox(width: 32, height: 24, radius: 8),
-      const SizedBox(height: 6),
+      SizedBox(height: 6),
       SkeletonBox(width: 40, height: 10, radius: 5),
     ],
   );
 
-  Widget _chipSkeleton() => Row(
+  Widget _chipSkeleton() => const Row(
     children: [
       SkeletonBox(width: 20, height: 20, radius: 10),
-      const SizedBox(width: 10),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SkeletonBox(width: 70, height: 9, radius: 5),
-          const SizedBox(height: 4),
-          SkeletonBox(width: 60, height: 13, radius: 6),
-        ],
+      SizedBox(width: 10),
+      Expanded(
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SkeletonBox(width: 70, height: 9, radius: 5),
+            SizedBox(height: 4),
+            SkeletonBox(width: 60, height: 13, radius: 6),
+          ],
+        ),
       ),
     ],
+  );
+
+  Widget _panel(
+    BuildContext context, {
+    required Widget child,
+    EdgeInsets padding = const EdgeInsets.all(20),
+  }) => Container(
+    decoration: FF.panel(context, radius: 20),
+    padding: padding,
+    child: child,
   );
 }
 
@@ -288,7 +336,9 @@ class ProfileViewSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Shimmer(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        padding: EdgeInsets.fromLTRB(
+          20, 8, 20, MediaQuery.paddingOf(context).bottom + 8,
+        ),
         child: Column(
           children: [
             Column(

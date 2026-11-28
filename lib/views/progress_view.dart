@@ -1,12 +1,14 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:FocusFlow/views/app_shell.dart';
+import 'package:FocusFlow/services/localization_service.dart';
+import 'package:FocusFlow/views/connected_accounts_view.dart';
+import 'package:FocusFlow/views/widgets/skeleton_loader.dart';
 import 'package:FocusFlow/services/platform/stats_fetch_service.dart';
 import 'package:FocusFlow/services/platform/leetcode_service.dart';
 import 'package:FocusFlow/services/platform/github_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:FocusFlow/views/widgets/skeleton_loader.dart';
 
 // ─── Custom Pie Chart Painter ────────────────────────────────────────────────
 
@@ -66,19 +68,6 @@ class _PiePainter extends CustomPainter {
       );
       path.close();
       canvas.drawPath(path, paint);
-
-      final glowPaint = Paint()
-        ..color = seg.color.withOpacity(0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 6;
-      final glowPath = Path();
-      glowPath.addArc(
-        Rect.fromCircle(center: center, radius: radius - 3),
-        startAngle + gap / 2,
-        sweep,
-      );
-      canvas.drawPath(glowPath, glowPaint);
 
       startAngle += (seg.value / total) * 2 * pi * progress;
     }
@@ -177,6 +166,7 @@ class _ProgressViewState extends State<ProgressView>
   LeetCodeStats? lcStats;
   GitHubStats? ghStats;
   bool loading = true;
+  bool _loadFailed = false;
 
   final _storage = const FlutterSecureStorage();
 
@@ -239,43 +229,51 @@ class _ProgressViewState extends State<ProgressView>
   }
 
   Future<void> _loadAllStats() async {
-    final prefs = await SharedPreferences.getInstance();
-    final lcUser = prefs.getString('lc_username');
-    final cfUser = prefs.getString('cf_handle');
-    final ghUser = prefs.getString('gh_username');
-    final ghPat  = await _storage.read(key: 'gh_pat') ?? '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lcUser = prefs.getString('lc_username');
+      final cfUser = prefs.getString('cf_handle');
+      final ghUser = prefs.getString('gh_username');
+      final ghPat = await _storage.read(key: 'gh_pat') ?? '';
 
-    // Fetch in parallel
-    final futures = await Future.wait([
-      // LeetCode basic stats (for pie chart)
-      lcUser != null && lcUser.isNotEmpty
-          ? StatsFetchService.fetchLeetCode(lcUser)
-          : Future.value(null),
-      // LeetCode full stats (for heatmap)
-      lcUser != null && lcUser.isNotEmpty
-          ? LeetCodeService.fetchStats(lcUser)
-          : Future.value(null),
-      // Codeforces
-      cfUser != null && cfUser.isNotEmpty
-          ? StatsFetchService.fetchCodeforces(cfUser)
-          : Future.value(null),
-      // GitHub
-      ghUser != null && ghUser.isNotEmpty
-          ? GitHubService.fetchStats(ghUser, ghPat)
-          : Future.value(null),
-    ]);
+      // Fetch in parallel
+      final futures = await Future.wait([
+        // LeetCode basic stats (for pie chart)
+        lcUser != null && lcUser.isNotEmpty
+            ? StatsFetchService.fetchLeetCode(lcUser)
+            : Future.value(null),
+        // LeetCode full stats (for heatmap)
+        lcUser != null && lcUser.isNotEmpty
+            ? LeetCodeService.fetchStats(lcUser)
+            : Future.value(null),
+        // Codeforces
+        cfUser != null && cfUser.isNotEmpty
+            ? StatsFetchService.fetchCodeforces(cfUser)
+            : Future.value(null),
+        // GitHub
+        ghUser != null && ghUser.isNotEmpty
+            ? GitHubService.fetchStats(ghUser, ghPat)
+            : Future.value(null),
+      ]);
 
-    if (mounted) {
+      if (mounted) {
+        setState(() {
+          lcData = futures[0] as Map<String, dynamic>?;
+          lcStats = futures[1] as LeetCodeStats?;
+          cfData = futures[2] as Map<String, dynamic>?;
+          ghStats = futures[3] as GitHubStats?;
+          loading = false;
+        });
+        _pieCtrl.forward();
+        _staggerCtrl.forward();
+        _heatmapCtrl.forward();
+      }
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
-        lcData  = futures[0] as Map<String, dynamic>?;
-        lcStats = futures[1] as LeetCodeStats?;
-        cfData  = futures[2] as Map<String, dynamic>?;
-        ghStats = futures[3] as GitHubStats?;
         loading = false;
+        _loadFailed = true;
       });
-      _pieCtrl.forward();
-      _staggerCtrl.forward();
-      _heatmapCtrl.forward();
     }
   }
 
@@ -298,43 +296,88 @@ class _ProgressViewState extends State<ProgressView>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: FF.bg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: FF.bg,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
         elevation: 0,
-        title: Text(
-          'My Growth',
-          style: TextStyle(
-            color: FF.textPri,
-            fontWeight: FontWeight.w900,
-            fontFamily: 'medifont',
-            fontSize: 22,
-            letterSpacing: 0.4,
-          ),
-        ),
+        title: Text(LocalizationService.t('progress'), style: FF.display(25)),
       ),
       body: loading
           ? const ProgressViewSkeleton()
+          : _loadFailed
+          ? _buildLoadError()
           : (lcData == null && cfData == null && ghStats == null)
-              ? _buildEmpty()
-              : _buildContent(),
+          ? _buildEmpty()
+          : _buildContent(),
     );
   }
 
-  Widget _buildEmpty() {
-    return Center(
+  Widget _buildLoadError() => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.bar_chart_rounded, color: FF.textSec, size: 48),
-          const SizedBox(height: 14),
-          Text('No accounts connected',
-              style: TextStyle(color: FF.textSec, fontSize: 15)),
-          const SizedBox(height: 6),
-          Text('Link LeetCode, GitHub or Codeforces\nfrom your profile settings',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: FF.textSec.withOpacity(0.6), fontSize: 13)),
+          const Text('Could not load progress.'),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                loading = true;
+                _loadFailed = false;
+              });
+              _loadAllStats();
+            },
+            child: const Text('Try again'),
+          ),
         ],
+      ),
+    ),
+  );
+
+  Widget _buildEmpty() {
+    return SafeArea(
+      top: false,
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.bar_chart_rounded, color: FF.action, size: 30),
+                const SizedBox(height: 12),
+                Text(
+                  'No accounts connected',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: FF.textPri,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  'Link LeetCode, GitHub, or Codeforces to see your coding activity.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: FF.textSec, fontSize: 14, height: 1.4),
+                ),
+                const SizedBox(height: 12),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: FF.action),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const ConnectedAccountsView()),
+                    );
+                    if (mounted) await _loadAllStats();
+                  },
+                  child: const Text('Connect accounts'),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -348,7 +391,12 @@ class _ProgressViewState extends State<ProgressView>
     int idx = 0;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        4,
+        20,
+        MediaQuery.paddingOf(context).bottom + 24,
+      ),
       children: [
 
         // ── LeetCode section ──────────────────────────────────────────────
@@ -405,11 +453,7 @@ class _ProgressViewState extends State<ProgressView>
   Widget _buildLcHeader(int total) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 20),
       child: Row(
         children: [
           Container(
@@ -511,11 +555,7 @@ class _ProgressViewState extends State<ProgressView>
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 16),
       child: Row(
         children: [
           Icon(icon, color: iconColor, size: 20),
@@ -551,11 +591,7 @@ class _ProgressViewState extends State<ProgressView>
 
     return Container(
       padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 20),
       child: Column(
         children: [
           Text('DIFFICULTY BREAKDOWN', style: TextStyle(
@@ -627,11 +663,11 @@ class _ProgressViewState extends State<ProgressView>
   Widget _buildDiffRow(int easy, int medium, int hard) {
     return Row(
       children: [
-        Expanded(child: _diffCard('Easy',   easy,   const Color(0xFF3DDC84))),
+        Expanded(child: _diffCard('Easy', easy, FF.success)),
         const SizedBox(width: 10),
-        Expanded(child: _diffCard('Medium', medium, const Color(0xFFFFB547))),
+        Expanded(child: _diffCard('Medium', medium, FF.warning)),
         const SizedBox(width: 10),
-        Expanded(child: _diffCard('Hard',   hard,   const Color(0xFFFF5C5C))),
+        Expanded(child: _diffCard('Hard', hard, FF.danger)),
       ],
     );
   }
@@ -652,7 +688,7 @@ class _ProgressViewState extends State<ProgressView>
           )),
           const SizedBox(height: 4),
           Text(label, style: TextStyle(
-            color: color.withOpacity(0.75), fontSize: 11,
+            color: FF.textSec, fontSize: 11,
             fontWeight: FontWeight.w600, letterSpacing: 0.5,
           )),
         ],
@@ -670,11 +706,7 @@ class _ProgressViewState extends State<ProgressView>
     final totalInRange = _countLast6Months(heatmap);
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -790,11 +822,7 @@ class _ProgressViewState extends State<ProgressView>
 
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 20),
       child: Row(
         children: [
           Container(
@@ -858,11 +886,7 @@ class _ProgressViewState extends State<ProgressView>
     final gh = ghStats!;
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 20),
       child: Column(
         children: [
           Row(
@@ -906,13 +930,13 @@ class _ProgressViewState extends State<ProgressView>
                   children: [
                     Text(
                       _formatNumber(gh.totalContributions),
-                      style: const TextStyle(
-                        color: Color(0xFF3DDC84), fontSize: 14,
+                      style: TextStyle(
+                        color: FF.success, fontSize: 14,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     Text('commits', style: TextStyle(
-                      color: const Color(0xFF3DDC84).withOpacity(0.7),
+                      color: FF.success,
                       fontSize: 9, fontWeight: FontWeight.w600,
                     )),
                   ],

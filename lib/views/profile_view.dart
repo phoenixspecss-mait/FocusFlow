@@ -3,7 +3,7 @@ import 'package:FocusFlow/views/connected_accounts_view.dart';
 import 'package:FocusFlow/views/widgets/skeleton_loader.dart';
 import 'package:FocusFlow/services/settings_service.dart';
 import 'package:FocusFlow/views/timer_settings_view.dart';
-import 'package:firebase_database/firebase_database.dart';
+import 'package:FocusFlow/views/widgets/profile_details_dialog.dart';
 import 'package:FocusFlow/services/auth/auth_service.dart';
 import 'package:FocusFlow/services/database/database_service.dart';
 import 'package:FocusFlow/views/app_shell.dart';
@@ -34,142 +34,36 @@ class _ProfileViewState extends State<ProfileView> {
     if (mounted) setState(() { _profile = profile; _loading = false; });
   }
 
-  String get _displayName   => (_profile['name']          ?? 'Focus User') as String;
+  String get _displayName {
+    final name = (_profile['name'] as String?)?.trim() ?? '';
+    return name.isEmpty ? 'Focus User' : name;
+  }
   int    get _totalSessions => (_profile['totalSessions']  ?? 0) as int;
   int    get _focusHours    => (_profile['focusHours']     ?? 0) as int;
   int    get _tasksDone     => (_profile['tasksDone']      ?? 0) as int;
   int    get _streak        => (_profile['streak']         ?? 0) as int;
 
-  // ── Edit profile bottom sheet ──────────────
-  void _showEditSheet() {
-    final nameCtrl = TextEditingController(text: _displayName);
-    bool saving = false;
+  Future<void> _showEditDialog() async {
+    final uid = _uid;
+    if (uid == null || _loading) return;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: FF.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    final details = await showProfileDetailsDialog(
+      context,
+      initialDetails: (
+        name: _profile['name'] as String? ?? '',
+        phoneNumber: _profile['phoneNumber']?.toString(),
       ),
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setS) => Padding(
-          padding: EdgeInsets.only(
-            left: 20, right: 20, top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            // Handle bar
-            Container(
-              width: 40, height: 4,
-              decoration: BoxDecoration(
-                color: FF.textSec.withOpacity(0.3),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              LocalizationService.t('edit_profile'),
-              style: TextStyle(
-                color: FF.textPri, fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 24),
-            // Avatar preview
-            CircleAvatar(
-              radius: 36,
-              backgroundColor: FF.accentSoft,
-              child: Text(
-                nameCtrl.text.isNotEmpty
-                    ? nameCtrl.text[0].toUpperCase()
-                    : 'U',
-                style: TextStyle(
-                  color: FF.accent, fontSize: 28, fontWeight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(height: 20),
-            // Name field
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              style: TextStyle(color: FF.textPri, fontSize: 16),
-              onChanged: (_) => setS(() {}), // refresh avatar letter
-              decoration: InputDecoration(
-                labelText: 'Display Name',
-                labelStyle: TextStyle(color: FF.textSec),
-                prefixIcon: Icon(Icons.person_outline, color: FF.accent, size: 20),
-                filled: true,
-                fillColor: FF.card,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: FF.divider),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: FF.divider),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: FF.accent, width: 1.5),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            // Save button
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        final newName = nameCtrl.text.trim();
-                        if (newName.isEmpty) return;
-                        setS(() => saving = true);
-                        // Save to Firebase
-                        await FirebaseDatabase.instance
-                            .ref()
-                            .child('users/$_uid')
-                            .update({'name': newName});
-                        // Refresh local state
-                        if (mounted) {
-                          setState(() => _profile['name'] = newName);
-                        }
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text('Profile updated!'),
-                              backgroundColor: FF.success,
-                              behavior: SnackBarBehavior.floating,
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10)),
-                              margin: const EdgeInsets.all(12),
-                            ),
-                          );
-                        }
-                      },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: FF.accent,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: FF.card,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                ),
-                child: saving
-                    ? const SizedBox(
-                        width: 20, height: 20,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
-                    : const Text('Save Changes',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 15)),
-              ),
-            ),
-          ]),
-        ),
+      save: (details) => _db.updateProfileDetails(
+        ownerUserId: uid,
+        name: details.name,
+        phoneNumber: details.phoneNumber,
       ),
     );
+    if (!mounted || details == null) return;
+    setState(() {
+      _profile['name'] = details.name;
+      _profile['phoneNumber'] = details.phoneNumber;
+    });
   }
 
   @override
@@ -178,13 +72,11 @@ class _ProfileViewState extends State<ProfileView> {
       listenable: SettingsService.instance,
       builder: (context, _) {
         return Scaffold(
-          backgroundColor: FF.bg,
+          backgroundColor: Colors.transparent,
           appBar: AppBar(
-            backgroundColor: FF.bg,
             elevation: 0,
             title: Text(LocalizationService.t('profile'),
-                style: TextStyle(
-                    color: FF.textPri, fontWeight: FontWeight.w700, fontSize: 22)),
+                style: FF.display(25)),
             actions: [
               IconButton(
                 icon: Icon(Icons.refresh_rounded, color: FF.textSec),
@@ -195,14 +87,19 @@ class _ProfileViewState extends State<ProfileView> {
               ),
               IconButton(
                 icon: Icon(Icons.edit_outlined, color: FF.accent),
-                onPressed: _showEditSheet,
+                onPressed: _showEditDialog,
               ),
             ],
           ),
           body: _loading
               ? const ProfileViewSkeleton()
               : SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    8,
+                    20,
+                    MediaQuery.paddingOf(context).bottom + 32,
+                  ),
                   child: Column(children: [
                     _buildHeader(),
                     const SizedBox(height: 24),
@@ -213,7 +110,6 @@ class _ProfileViewState extends State<ProfileView> {
                     _buildSection(LocalizationService.t('settings'), _buildSettings()),
                     const SizedBox(height: 24),
                     _buildLogoutBtn(context),
-                    const SizedBox(height: 32),
                   ]),
                 ),
         );
@@ -228,14 +124,14 @@ class _ProfileViewState extends State<ProfileView> {
           radius: 44,
           backgroundColor: FF.accentSoft,
           child: Text(
-            _displayName[0].toUpperCase(),
+            _displayName.characters.first.toUpperCase(),
             style: TextStyle(
                 color: FF.accent, fontSize: 32, fontWeight: FontWeight.w800),
           ),
         ),
-        // Tapping the edit icon on avatar also opens edit sheet
+        // Tapping the edit icon on avatar also opens the profile dialog
         GestureDetector(
-          onTap: _showEditSheet,
+          onTap: _showEditDialog,
           child: Container(
             width: 28, height: 28,
             decoration: BoxDecoration(
@@ -247,11 +143,15 @@ class _ProfileViewState extends State<ProfileView> {
       const SizedBox(height: 12),
       // Tap name to edit too
       GestureDetector(
-        onTap: _showEditSheet,
+        onTap: _showEditDialog,
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text(_displayName,
-              style: TextStyle(
-                  color: FF.textPri, fontSize: 20, fontWeight: FontWeight.w700)),
+          Flexible(
+            child: Text(
+              _displayName,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: FF.textPri, fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+          ),
           const SizedBox(width: 6),
           Icon(Icons.edit, color: FF.textSec, size: 14),
         ]),
@@ -298,11 +198,7 @@ class _ProfileViewState extends State<ProfileView> {
       childAspectRatio: 1.5,
       children: stats.map((s) => Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: FF.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: FF.divider),
-        ),
+        decoration: FF.panel(context, radius: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -388,11 +284,7 @@ Widget _buildSettings() {
   final svc = SettingsService.instance;
 
   return Container(
-    decoration: BoxDecoration(
-      color: FF.card,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: FF.divider),
-    ),
+    decoration: FF.panel(context, radius: 16),
     child: Column(children: [
 
       // ── Notifications ──────────────────────
@@ -523,12 +415,8 @@ void _showPickerSheet({
   required IconData icon,
   required ValueChanged<String> onSelect,
 }) {
-  showModalBottomSheet(
+  showGlassSheet(
     context: context,
-    backgroundColor: FF.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (_) => Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -638,7 +526,7 @@ void _showPickerSheet({
           ElevatedButton(
             onPressed: () => Navigator.of(context).pop(true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: FF.danger,
+              backgroundColor: FF.dangerFill,
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(8)),

@@ -53,7 +53,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyDUrnPhXQIKcb76tUC2fLObgLfP11PlAYk',
-    appId: '1:579001057268:android:ec6254d64ee20c4f6883a1',
+    appId: '1:579001057268:android:219c4e191b06e18d6883a1',
     messagingSenderId: '579001057268',
     projectId: 'focusflow-955c6',
     databaseURL: 'https://focusflow-955c6-default-rtdb.firebaseio.com',

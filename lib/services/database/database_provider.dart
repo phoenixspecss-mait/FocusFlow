@@ -5,9 +5,17 @@ import 'database_habit.dart';
 abstract class DatabaseProvider {
   // ─── User ─────────────────────────────────────────────
   Future<void> createUser({required String ownerUserId});
+
+  Future<void> ensureUserProfile({required String ownerUserId});
   
   Future<Map<String, dynamic>> getUserProfile({
     required String ownerUserId,
+  });
+
+  Future<void> updateProfileDetails({
+    required String ownerUserId,
+    required String name,
+    required String? phoneNumber,
   });
   
   Future<void> updateUserStats({

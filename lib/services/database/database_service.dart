@@ -18,10 +18,25 @@ class DatabaseService implements DatabaseProvider {
       provider.createUser(ownerUserId: ownerUserId);
 
   @override
+  Future<void> ensureUserProfile({required String ownerUserId}) =>
+      provider.ensureUserProfile(ownerUserId: ownerUserId);
+
+  @override
   Future<Map<String, dynamic>> getUserProfile({
     required String ownerUserId,
   }) =>
       provider.getUserProfile(ownerUserId: ownerUserId);
+
+  @override
+  Future<void> updateProfileDetails({
+    required String ownerUserId,
+    required String name,
+    required String? phoneNumber,
+  }) => provider.updateProfileDetails(
+    ownerUserId: ownerUserId,
+    name: name,
+    phoneNumber: phoneNumber,
+  );
 
   @override
   Future<void> updateUserStats({

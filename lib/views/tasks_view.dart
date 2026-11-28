@@ -4,6 +4,7 @@ import 'package:FocusFlow/services/platform/task_verifier.dart';
 import 'package:FocusFlow/views/widgets/skeleton_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:FocusFlow/views/app_shell.dart';
+import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
 import 'package:FocusFlow/services/auth/auth_service.dart';
 import 'package:FocusFlow/services/database/database_service.dart';
 import 'package:FocusFlow/services/database/database_task.dart';
@@ -188,17 +189,12 @@ class _TasksViewState extends State<TasksView> {
       listenable: SettingsService.instance,
       builder: (context, _) {
         return Scaffold(
-          backgroundColor: FF.bg,
+          backgroundColor: Colors.transparent,
           appBar: AppBar(
-            backgroundColor: FF.bg,
             elevation: 0,
             title: Text(
               LocalizationService.t('tasks'),
-              style: TextStyle(
-                color: FF.textPri,
-                fontWeight: FontWeight.w700,
-                fontSize: 22,
-              ),
+              style: FF.display(25),
             ),
             actions: [
               if (_loading)
@@ -243,7 +239,7 @@ class _TasksViewState extends State<TasksView> {
           floatingActionButton: FloatingActionButton(
             heroTag: 'tasks_fab',
             onPressed: () => _showAddSheet(context),
-            backgroundColor: FF.accent,
+            backgroundColor: FF.accentFill,
             foregroundColor: Colors.white,
             elevation: 0,
             child: const Icon(Icons.add_rounded),
@@ -260,11 +256,7 @@ class _TasksViewState extends State<TasksView> {
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
       child: Container(
         padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: FF.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: FF.divider),
-        ),
+        decoration: FF.panel(context, radius: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -310,39 +302,14 @@ class _TasksViewState extends State<TasksView> {
     );
   }
 
-  Widget _buildFilterRow() {
-    return SizedBox(
-      height: 40,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        children: _filters.map((f) {
-          final sel = f == _filter;
-          return GestureDetector(
-            onTap: () => setState(() => _filter = f),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              margin: const EdgeInsets.only(right: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: sel ? FF.accent : FF.card,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: sel ? FF.accent : FF.divider),
-              ),
-              child: Text(
-                _getFilterLabel(f),
-                style: TextStyle(
-                  color: sel ? Colors.white : FF.textSec,
-                  fontSize: 13,
-                  fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
+  Widget _buildFilterRow() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: GlassSegmentedControl(
+      selectedIndex: _filters.indexOf(_filter),
+      segments: [for (final filter in _filters) GlassSegment(_getFilterLabel(filter))],
+      onSelected: (index) => setState(() => _filter = _filters[index]),
+    ),
+  );
 
   Widget _buildList() {
     final list = _filtered;
@@ -393,13 +360,10 @@ class _TasksViewState extends State<TasksView> {
   }
 
   void _showAddSheet(BuildContext context) {
-    showModalBottomSheet(
+    showGlassSheet(
       context: context,
-      backgroundColor: FF.surface,
+
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => _AddTaskSheet(onAdd: _addTask),
     );
   }
@@ -488,7 +452,7 @@ class _TaskCardState extends State<_TaskCard> {
         duration: const Duration(milliseconds: 200),
         width: 22, height: 22,
         decoration: BoxDecoration(
-          color: task.completed ? FF.accent : Colors.transparent,
+          color: task.completed ? FF.accentFill : Colors.transparent,
           shape: BoxShape.circle,
           border: Border.all(
             color: task.completed ? FF.accent : FF.textSec,
@@ -616,8 +580,7 @@ class _AddTaskSheet extends StatefulWidget {
   State<_AddTaskSheet> createState() => _AddTaskSheetState();
 }
 
-class _AddTaskSheetState extends State<_AddTaskSheet>
-    with SingleTickerProviderStateMixin {
+class _AddTaskSheetState extends State<_AddTaskSheet> {
   final _ctrl = TextEditingController();
   String _tag = 'Dev';
   _P _priority = _P.medium;
@@ -625,18 +588,9 @@ class _AddTaskSheetState extends State<_AddTaskSheet>
   bool _saving = false;
   final _manualTags = ['Dev', 'Design', 'Meeting', 'Other'];
 
-  late final TabController _tabCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
-  }
-
   @override
   void dispose() {
     _ctrl.dispose();
-    _tabCtrl.dispose();
     super.dispose();
   }
 
@@ -645,241 +599,189 @@ class _AddTaskSheetState extends State<_AddTaskSheet>
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
-        left: 20, right: 20, top: 20,
+        left: 20,
+        right: 20,
+        top: 20,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            LocalizationService.t('new_task'),
-            style: TextStyle(
-              color: FF.textPri, fontSize: 18, fontWeight: FontWeight.w700,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              LocalizationService.t('new_task'),
+              style: TextStyle(
+                color: FF.textPri,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
 
-          TextField(
-            controller: _ctrl,
-            autofocus: true,
-            style: TextStyle(color: FF.textPri),
-            decoration: InputDecoration(
-              hintText: LocalizationService.t('task_hint'),
-              hintStyle: TextStyle(color: FF.textSec),
-              filled: true, fillColor: FF.card,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: FF.divider),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: FF.divider),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: FF.accent),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Manual / Trackable tab switcher
-          Container(
-            height: 38,
-            decoration: BoxDecoration(
-              color: FF.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: FF.divider),
-            ),
-            child: TabBar(
-              controller: _tabCtrl,
-              onTap: (i) =>
-                  setState(() => _tag = i == 1 ? 'Trackable' : 'Dev'),
-              indicatorSize: TabBarIndicatorSize.tab,
-              indicator: BoxDecoration(
-                color: FF.accent,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              labelColor: Colors.white,
-              unselectedLabelColor: FF.textSec,
-              labelStyle: const TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600),
-              tabs: const [Tab(text: 'Manual'), Tab(text: 'Trackable')],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          if (_tag != 'Trackable') ...[
-            Text('Category',
-                style: TextStyle(color: FF.textSec, fontSize: 12)),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _manualTags.map((t) {
-                  final sel = t == _tag;
-                  return GestureDetector(
-                    onTap: () => setState(() => _tag = t),
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: sel ? FF.accent.withOpacity(0.2) : FF.card,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: sel ? FF.accent : FF.divider),
-                      ),
-                      child: Text(t,
-                          style: TextStyle(
-                            color: sel ? FF.accent : FF.textSec,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          )),
-                    ),
-                  );
-                }).toList(),
+            TextField(
+              controller: _ctrl,
+              autofocus: true,
+              style: TextStyle(color: FF.textPri),
+              decoration: InputDecoration(
+                hintText: LocalizationService.t('task_hint'),
+                hintStyle: TextStyle(color: FF.textSec),
+                filled: true,
+                fillColor: FF.card,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: FF.divider),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: FF.divider),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: FF.accent),
+                ),
               ),
             ),
             const SizedBox(height: 14),
-            Text('Priority',
-                style: TextStyle(color: FF.textSec, fontSize: 12)),
-            const SizedBox(height: 8),
-            Row(
-              children: _P.values.map((p) {
-                final sel = p == _priority;
-                final colors = {
-                  _P.high: FF.danger,
-                  _P.medium: FF.warning,
-                  _P.low: FF.success,
-                };
-                final labels = {
-                  _P.high: LocalizationService.t('high'),
-                  _P.medium: LocalizationService.t('medium'),
-                  _P.low: LocalizationService.t('low'),
-                };
-                return GestureDetector(
-                  onTap: () => setState(() => _priority = p),
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: sel ? colors[p]!.withOpacity(0.15) : FF.card,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: sel ? colors[p]! : FF.divider),
-                    ),
-                    child: Text(labels[p]!,
-                        style: TextStyle(
-                          color: sel ? colors[p] : FF.textSec,
-                          fontSize: 12, fontWeight: FontWeight.w500,
-                        )),
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
 
-          if (_tag == 'Trackable') ...[
-            Text('Platform',
-                style: TextStyle(color: FF.textSec, fontSize: 12)),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: _Platform.values.map((p) {
-                  final sel = p == _platform;
-                  return GestureDetector(
-                    onTap: () => setState(() => _platform = p),
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: sel
-                            ? Colors.orange.withOpacity(0.15)
-                            : FF.card,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                            color: sel ? Colors.orange : FF.divider),
-                      ),
-                      child: Text(p.name.toUpperCase(),
-                          style: TextStyle(
-                            color: sel ? Colors.orange : FF.textSec,
-                            fontSize: 12, fontWeight: FontWeight.w500,
-                          )),
-                    ),
-                  );
-                }).toList(),
-              ),
+            GlassSegmentedControl(
+              selectedIndex: _tag == 'Trackable' ? 1 : 0,
+              segments: const [
+                GlassSegment('Manual'),
+                GlassSegment('Trackable'),
+              ],
+              onSelected: (index) {
+                if ((_tag == 'Trackable') == (index == 1)) return;
+                setState(() => _tag = index == 1 ? 'Trackable' : 'Dev');
+              },
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: FF.accent.withOpacity(0.07),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: FF.accent.withOpacity(0.2)),
+            const SizedBox(height: 14),
+
+            if (_tag != 'Trackable') ...[
+              Text(
+                'Category',
+                style: TextStyle(color: FF.textSec, fontSize: 12),
               ),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline_rounded,
-                      color: FF.accent, size: 15),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _platform == _Platform.leetcode
-                          ? "Tap ↻ on the card to check if today's POTD is solved."
-                          : _platform == _Platform.github
-                              ? "Tap ↻ on the card to verify you committed today."
-                              : "Tap ↻ on the card to verify you submitted today.",
-                      style: TextStyle(color: FF.accent, fontSize: 11),
-                    ),
+              const SizedBox(height: 8),
+              GlassSegmentedControl(
+                selectedIndex: _manualTags.indexOf(_tag),
+                segments: [for (final tag in _manualTags) GlassSegment(tag)],
+                onSelected: (index) =>
+                    setState(() => _tag = _manualTags[index]),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Priority',
+                style: TextStyle(color: FF.textSec, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              GlassSegmentedControl(
+                selectedIndex: _priority.index,
+                segments: [
+                  GlassSegment(LocalizationService.t('high'), color: FF.danger),
+                  GlassSegment(
+                    LocalizationService.t('medium'),
+                    color: FF.warning,
                   ),
+                  GlassSegment(LocalizationService.t('low'), color: FF.success),
                 ],
+                onSelected: (index) =>
+                    setState(() => _priority = _P.values[index]),
               ),
-            ),
-          ],
+            ],
 
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _saving
-                  ? null
-                  : () async {
-                      if (_ctrl.text.trim().isEmpty) return;
-                      setState(() => _saving = true);
-                      final detail = _tag == 'Trackable'
-                          ? _platform.name
-                          : _priority.name;
-                      await widget.onAdd(_ctrl.text.trim(), _tag, detail);
-                      if (mounted) Navigator.pop(context);
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: FF.accent,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-                elevation: 0,
+            if (_tag == 'Trackable') ...[
+              Text(
+                'Platform',
+                style: TextStyle(color: FF.textSec, fontSize: 12),
               ),
-              child: _saving
-                  ? const SizedBox(
-                      width: 20, height: 20,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2),
-                    )
-                  : Text(
-                      LocalizationService.t('add_task'),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 15),
+              const SizedBox(height: 8),
+              GlassSegmentedControl(
+                selectedIndex: _platform.index,
+                segments: const [
+                  GlassSegment('LeetCode'),
+                  GlassSegment('CodeChef'),
+                  GlassSegment('Codeforces'),
+                  GlassSegment('GitHub'),
+                ],
+                onSelected: (index) =>
+                    setState(() => _platform = _Platform.values[index]),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: FF.accent.withOpacity(0.07),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: FF.accent.withOpacity(0.2)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      color: FF.accent,
+                      size: 15,
                     ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _platform == _Platform.leetcode
+                            ? "Tap ↻ on the card to check if today's POTD is solved."
+                            : _platform == _Platform.github
+                            ? "Tap ↻ on the card to verify you committed today."
+                            : "Tap ↻ on the card to verify you submitted today.",
+                        style: TextStyle(color: FF.accent, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        if (_ctrl.text.trim().isEmpty) return;
+                        setState(() => _saving = true);
+                        final detail = _tag == 'Trackable'
+                            ? _platform.name
+                            : _priority.name;
+                        await widget.onAdd(_ctrl.text.trim(), _tag, detail);
+                        if (mounted) Navigator.pop(context);
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: FF.accentFill,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 0,
+                ),
+                child: _saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : Text(
+                        LocalizationService.t('add_task'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-        ],
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }

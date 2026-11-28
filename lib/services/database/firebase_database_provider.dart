@@ -12,18 +12,32 @@ class FirebaseDatabaseProvider implements DatabaseProvider {
   @override
   Future<void> createUser({required String ownerUserId}) async {
     try {
-      await _db.child("users/$ownerUserId").set({
-        'ownerUserId': ownerUserId,
-        'focusHours': 0,
-        'totalSessions': 0,
-        'tasksDone': 0,
-        'streak': 0,
-        'lastActiveDate': DateTime.now().toIso8601String(),
-        'createdAt': DateTime.now().toIso8601String(),
-      });
+      await _db.child("users/$ownerUserId").set(_initialProfile(ownerUserId));
     } catch (e) {
       throw CouldNotCreateNote();
     }
+  }
+
+  @override
+  Future<void> ensureUserProfile({required String ownerUserId}) async {
+    final profile = _initialProfile(ownerUserId);
+    await _db.child('users/$ownerUserId').runTransaction(
+      (current) => current == null ? Transaction.success(profile) : Transaction.abort(),
+      applyLocally: false,
+    );
+  }
+
+  Map<String, dynamic> _initialProfile(String ownerUserId) {
+    final now = DateTime.now().toIso8601String();
+    return {
+      'ownerUserId': ownerUserId,
+      'focusHours': 0,
+      'totalSessions': 0,
+      'tasksDone': 0,
+      'streak': 0,
+      'lastActiveDate': now,
+      'createdAt': now,
+    };
   }
 
   // Get user profile
@@ -37,6 +51,16 @@ class FirebaseDatabaseProvider implements DatabaseProvider {
       snapshot.value as Map<dynamic, dynamic>,
     );
   }
+
+  @override
+  Future<void> updateProfileDetails({
+    required String ownerUserId,
+    required String name,
+    required String? phoneNumber,
+  }) => _db.child('users/$ownerUserId').update({
+    'name': name,
+    'phoneNumber': phoneNumber,
+  });
 
   // Update user stats
   @override

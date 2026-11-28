@@ -3,6 +3,7 @@ import 'package:FocusFlow/services/auth/auth_service.dart';
 import 'package:FocusFlow/services/streak_service.dart';
 import 'package:FocusFlow/views/app_shell.dart';
 import 'package:FocusFlow/views/Register_Login_View.dart';
+import 'package:FocusFlow/views/onboarding_view.dart';
 import 'package:FocusFlow/services/settings_service.dart';
 
 void main() async {
@@ -24,7 +25,21 @@ class _FocusFlowAppState extends State<FocusFlowApp> {
   @override
   void initState() {
     super.initState();
-    _authInitialization = AuthService.firebase().initialize();
+    _authInitialization = _initializeAuth();
+  }
+
+  Future<void> _initializeAuth() async {
+    final auth = AuthService.firebase();
+    await auth.initialize();
+    final user = auth.currentUser;
+    if (user != null) {
+      StreakService.checkAndUpdate();
+      try {
+        await SettingsService.instance.completeOnboarding();
+      } catch (error) {
+        debugPrint('Could not save onboarding completion: $error');
+      }
+    }
   }
 
   @override
@@ -32,25 +47,10 @@ class _FocusFlowAppState extends State<FocusFlowApp> {
     return ListenableBuilder(
       listenable: SettingsService.instance,
       builder: (context, _) {
-        final isLight = SettingsService.instance.theme == 'Light';
         return MaterialApp(
           title: 'FocusFlow',
           debugShowCheckedModeBanner: false,
-          theme: isLight 
-            ? ThemeData.light().copyWith(
-                scaffoldBackgroundColor: const Color(0xFFF5F7FA),
-                colorScheme: const ColorScheme.light(
-                  primary: Color(0xFF4F8EF7),
-                  surface: Color(0xFFFFFFFF),
-                ),
-              )
-            : ThemeData.dark().copyWith(
-                scaffoldBackgroundColor: const Color(0xFF0D0F14),
-                colorScheme: const ColorScheme.dark(
-                  primary: Color(0xFF4F8EF7),
-                  surface: Color(0xFF161920),
-                ),
-              ),
+          theme: FF.theme(),
           routes: {
             '/home': (context) => const AppShell(),
             '/login': (context) => const Register_Login_View(),
@@ -59,16 +59,17 @@ class _FocusFlowAppState extends State<FocusFlowApp> {
             future: _authInitialization,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {
-                return Scaffold(
-                  backgroundColor: isLight ? const Color(0xFFF5F7FA) : const Color(0xFF0D0F14),
-                  body: const Center(child: CircularProgressIndicator(color: Color(0xFF4F8EF7))),
+                return const FocusFlowScaffold(
+                  body: Center(child: CircularProgressIndicator()),
                 );
               }
               final user = AuthService.firebase().currentUser;
               if (user != null) {
-                // Check + update streak on every app open
-                StreakService.checkAndUpdate();
                 return const AppShell();
+              }
+              final settings = SettingsService.instance;
+              if (!settings.hasCompletedOnboarding) {
+                return OnboardingView(onComplete: settings.completeOnboarding);
               }
               return const Register_Login_View();
             },

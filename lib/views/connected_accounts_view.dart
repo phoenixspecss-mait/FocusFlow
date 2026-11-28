@@ -158,17 +158,15 @@ await _db.child('leaderboard/$uid').update({
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: FF.bg,
+    return FocusFlowScaffold(
       appBar: AppBar(
-        backgroundColor: FF.bg,
         elevation: 0,
         leading: IconButton(
           icon: Icon(Icons.arrow_back_ios_rounded, color: FF.textPri, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text('Connected Accounts',
-            style: TextStyle(color: FF.textPri, fontWeight: FontWeight.w800, fontSize: 18)),
+            style: FF.display(25)),
       ),
       body: _loading
           ? const ConnectedAccountsSkeleton()
@@ -245,8 +243,8 @@ await _db.child('leaderboard/$uid').update({
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF4F8EF7), Color(0xFF3DDC84)],
+                      gradient: LinearGradient(
+                        colors: [FF.accentFill, const Color(0xFF875792)],
                       ),
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -301,11 +299,7 @@ class _AccountTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: FF.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: FF.divider),
-      ),
+      decoration: FF.panel(context, radius: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

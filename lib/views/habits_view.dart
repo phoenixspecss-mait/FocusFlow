@@ -86,12 +86,11 @@ class _HabitsViewState extends State<HabitsView> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: FF.bg,
+    return FocusFlowScaffold(
       appBar: AppBar(
-        backgroundColor: FF.bg, elevation: 0,
+        elevation: 0,
         title: Text('Habits',
-            style: TextStyle(color: FF.textPri, fontWeight: FontWeight.w700, fontSize: 22)),
+            style: FF.display(25)),
         actions: [
           if (!_loading)
             Padding(
@@ -112,7 +111,7 @@ class _HabitsViewState extends State<HabitsView> {
       floatingActionButton: FloatingActionButton(
         heroTag: 'habits_fab',
         onPressed: () => _showAddSheet(context),
-        backgroundColor: FF.accent,
+        backgroundColor: FF.accentFill,
         foregroundColor: Colors.white,
         elevation: 0,
         child: const Icon(Icons.add_rounded),
@@ -191,7 +190,7 @@ class _HabitsViewState extends State<HabitsView> {
                     duration: const Duration(milliseconds: 200),
                     width: 26, height: 26,
                     decoration: BoxDecoration(
-                      color: done ? FF.accent : Colors.transparent,
+                      color: done ? FF.accentFill : Colors.transparent,
                       shape: BoxShape.circle,
                       border: Border.all(color: done ? FF.accent : FF.textSec, width: 2),
                     ),
@@ -227,7 +226,7 @@ class _HabitsViewState extends State<HabitsView> {
                   width: 22, height: 22,
                   margin: const EdgeInsets.only(right: 4),
                   decoration: BoxDecoration(
-                    color: done ? FF.accent : FF.divider,
+                    color: done ? FF.accentFill : FF.divider,
                     borderRadius: BorderRadius.circular(5),
                   ),
                   child: done ? const Icon(Icons.check, size: 12, color: Colors.white) : null,
@@ -242,12 +241,10 @@ class _HabitsViewState extends State<HabitsView> {
 
   void _showAddSheet(BuildContext context) {
     final ctrl = TextEditingController();
-    showModalBottomSheet(
+    showGlassSheet(
       context: context,
-      backgroundColor: FF.surface,
+
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (_) => StatefulBuilder(
         builder: (ctx, setS) {
           bool saving = false;
@@ -289,7 +286,7 @@ class _HabitsViewState extends State<HabitsView> {
                     if (ctx.mounted) Navigator.pop(ctx);
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: FF.accent, foregroundColor: Colors.white,
+                    backgroundColor: FF.accentFill, foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     elevation: 0,

@@ -53,11 +53,11 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   @override
   void dispose() {
     // Return to normal orientations when leaving this view
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-    ]);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-        overlays: SystemUiOverlay.values);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: SystemUiOverlay.values,
+    );
     _controller.removeListener(_listener);
     _controller.dispose();
     super.dispose();
@@ -74,11 +74,11 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
         ]);
       },
       onExitFullScreen: () {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: SystemUiOverlay.values);
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.portraitUp,
-        ]);
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.manual,
+          overlays: SystemUiOverlay.values,
+        );
+        SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
       },
       player: YoutubePlayer(
         controller: _controller,
@@ -112,30 +112,24 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
         onReady: () {
           _isPlayerReady = true;
         },
-        onEnded: (data) {
-          // Handle end
+        onEnded: (_) {
+          if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+          Navigator.of(context).maybePop();
         },
       ),
-      builder: (context, player) => Scaffold(
-        backgroundColor: FF.bg,
+      builder: (context, player) => FocusFlowScaffold(
         appBar: _controller.value.isFullScreen
             ? null
             : AppBar(
-                backgroundColor: Colors.transparent,
                 elevation: 0,
                 leading: IconButton(
-                  icon: Icon(Icons.arrow_back_ios_new_rounded,
-                      color: FF.textPri),
+                  icon: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    color: FF.textPri,
+                  ),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
-                title: Text(
-                  widget.title,
-                  style: TextStyle(
-                    color: FF.textPri,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 18,
-                  ),
-                ),
+                title: Text(widget.title, style: FF.display(25)),
               ),
         body: ListView(
           padding: EdgeInsets.zero,
@@ -165,7 +159,9 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
                             color: FF.accent.withOpacity(0.1),
                             borderRadius: BorderRadius.circular(20),
@@ -173,8 +169,11 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.play_arrow_rounded,
-                                  color: FF.accent, size: 16),
+                              Icon(
+                                Icons.play_arrow_rounded,
+                                color: FF.accent,
+                                size: 16,
+                              ),
                               SizedBox(width: 6),
                               Text(
                                 'Stay Focused',
@@ -191,7 +190,7 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
                     ),
                     const SizedBox(height: 24),
                     Text(
-                      'Watching motivational content helps keep your momentum. Remember to return to your focus session once you\'re ready!',
+                      'Return to Study Videos when you’re ready to choose another lesson or talk.',
                       style: TextStyle(
                         color: FF.textSec,
                         fontSize: 15,

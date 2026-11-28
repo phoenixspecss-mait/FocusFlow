@@ -1,5 +1,12 @@
+import 'package:FocusFlow/services/auth/auth_service.dart';
+import 'package:FocusFlow/services/database/database_service.dart';
+import 'package:FocusFlow/services/platform/focus_session_platform.dart';
 import 'package:FocusFlow/views/progress_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
+import 'package:FocusFlow/views/widgets/focusflow_theme.dart';
+import 'package:FocusFlow/views/widgets/profile_details_dialog.dart';
 import 'package:FocusFlow/views/focus_view.dart';
 import 'package:FocusFlow/views/tasks_view.dart';
 import 'package:FocusFlow/views/ai_agent_view.dart';
@@ -10,30 +17,24 @@ import 'package:FocusFlow/views/study_buddy_view.dart';
 import 'package:FocusFlow/services/settings_service.dart';
 import 'package:FocusFlow/services/localization_service.dart';
 
+export 'package:FocusFlow/views/widgets/focusflow_theme.dart';
+
 // Global notifier — true when a Focus timer is actively running
 final ValueNotifier<bool> focusTimerRunning = ValueNotifier(false);
 
-// Index of the AI tab — allowed even during focus lock
-const int _kAiTabIndex = 4;
+enum AppDestination {
+  home,
+  focus,
+  progress,
+  feed,
+  ai,
+  study,
+  profile,
+  tasks;
 
-// Index of the Study Buddy tab — also allowed during focus lock
-const int _kStudyTabIndex = 5;
-
-class FF {
-  static bool get _isLight => SettingsService.instance.theme == 'Light';
-
-  static Color get bg         => _isLight ? const Color(0xFFF5F7FA) : const Color(0xFF0D0F14);
-  static Color get surface    => _isLight ? const Color(0xFFFFFFFF) : const Color(0xFF161920);
-  static Color get card       => _isLight ? const Color(0xFFEDF1F7) : const Color(0xFF1E2128);
-  static Color get accent     => const Color(0xFF4F8EF7);
-  static Color get accentSoft => _isLight ? const Color(0xFFE1E9F5) : const Color(0xFF2A3F6F);
-  static Color get success    => const Color(0xFF3DDC84);
-  static Color get warning    => const Color(0xFFFFB547);
-  static Color get danger     => const Color(0xFFFF5C5C);
-  static Color get purple     => const Color(0xFFB06EF5);
-  static Color get textPri    => _isLight ? const Color(0xFF1A1C1E) : const Color(0xFFF0F2F8);
-  static Color get textSec    => _isLight ? const Color(0xFF6B7280) : const Color(0xFF8890A4);
-  static Color get divider    => _isLight ? const Color(0xFFE5E7EB) : const Color(0xFF252830);
+  bool get availableDuringFocus =>
+      this == focus ||
+      (!SettingsService.instance.strictFocus && (this == ai || this == study));
 }
 
 class AppShell extends StatefulWidget {
@@ -43,42 +44,39 @@ class AppShell extends StatefulWidget {
 }
 
 class AppShellState extends State<AppShell> with WidgetsBindingObserver {
-  int _currentIndex = 0;
+  AppDestination _destination = AppDestination.home;
   bool _showExitWarning = false;
   int _progressRefreshTrigger = 0;
-
- 
+  bool _initialProfileSaved = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Listen for focus session completion to unlock feed
-    focusTimerRunning.addListener(_onTimerChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _offerProfileSetup());
   }
 
-  bool _wasRunning = false;
-
-  void _onTimerChanged() {
-    final isRunning = focusTimerRunning.value;
-    // Detect when timer stops (session completed)
-    if (_wasRunning && !isRunning) {
-      // Timer just stopped — notify feed that a session completed
-      feedUnlockNotifier.value++;
+  Future<void> _offerProfileSetup() async {
+    if (!mounted) return;
+    final user = AuthService.firebase().currentUser;
+    if (user == null ||
+        (!user.isEmailVeified && (user.phoneNumber?.isEmpty ?? true))) {
+      return;
     }
-    _wasRunning = isRunning;
+
+    final saved = await promptForMissingProfileDetails(
+      context,
+      database: DatabaseService.firebase(),
+      ownerUserId: user.id,
+      verifiedPhoneNumber: user.phoneNumber,
+    );
+    if (mounted && saved) setState(() => _initialProfileSaved = true);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    focusTimerRunning.removeListener(_onTimerChanged);
     super.dispose();
-  }
-
-  // Public method for FeedView lock overlay to navigate to Focus tab
-  void jumpToTab(int index) {
-    setState(() => _currentIndex = index);
   }
 
   @override
@@ -93,44 +91,42 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  void _handleTabTap(int i) {
-    if (focusTimerRunning.value && i != 1 && i != _kAiTabIndex && i != _kStudyTabIndex) {
+  void openDestination(AppDestination destination) {
+    if (focusTimerRunning.value && !destination.availableDuringFocus) {
+      FocusSessionPlatform.playExitCue();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Row(children: [
-            Icon(Icons.lock_clock, color: Colors.white),
-            SizedBox(width: 10),
-            Text('Timer is running! Finish your session first.'),
-          ]),
-          backgroundColor: FF.danger,
+          content: Text(LocalizationService.t('stop_timer_before_leaving')),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10)),
-          margin: const EdgeInsets.all(12),
           duration: const Duration(seconds: 2),
         ),
       );
       return;
     }
-    setState(() => _currentIndex = i);
+    if (_destination != destination) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      HapticFeedback.selectionClick();
+    }
     setState(() {
-    _currentIndex = i;
-    if (i == 2) _progressRefreshTrigger++; // Increment to force rebuild
-  });
+      _destination = destination;
+      if (destination == AppDestination.progress) _progressRefreshTrigger++;
+    });
+  }
+
+  Future<void> _showMore() async {
+    HapticFeedback.selectionClick();
+    final destination = await showGlassSheet<AppDestination>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 480),
+      builder: (_) => _MoreDestinations(selected: _destination),
+    );
+    if (mounted && destination != null) openDestination(destination);
   }
 
   @override
   Widget build(BuildContext context) {
-     final List<Widget> _screens = [
-    NotesView(embedded: true),
-    FocusView(),
-    ProgressView(key: ValueKey(_progressRefreshTrigger)),
-    FeedView(),       // ← Replaced HabitsView with FeedView
-    AiAgentView(),
-    StudyBuddyView(),
-    ProfileView(),
-    TasksView()
-  ];
     return ListenableBuilder(
       listenable: SettingsService.instance,
       builder: (context, _) {
@@ -138,15 +134,52 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           children: [
             Scaffold(
               backgroundColor: FF.bg,
-              body: IndexedStack(index: _currentIndex, children: _screens),
-              bottomNavigationBar: ValueListenableBuilder<bool>(
-                valueListenable: focusTimerRunning,
-                builder: (context, isRunning, _) => _BottomNav(
-                  currentIndex: _currentIndex,
-                  isLocked: isRunning,
-                  onTap: _handleTabTap,
+              extendBody: true,
+              body: FocusFlowBackdrop(
+                child: IndexedStack(
+                  index: _destination.index,
+                  sizing: StackFit.expand,
+                  children: [
+                    for (final destination in AppDestination.values)
+                      TickerMode(
+                        enabled: _destination == destination,
+                        child: switch (destination) {
+                          AppDestination.home => NotesView(),
+                          AppDestination.focus => _AboveNavigation(
+                            child: FocusView(),
+                          ),
+                          AppDestination.progress => ProgressView(
+                            key: ValueKey(_progressRefreshTrigger),
+                          ),
+                          AppDestination.feed => _AboveNavigation(
+                            child: FeedView(
+                              active: _destination == destination,
+                            ),
+                          ),
+                          AppDestination.ai => AiAgentView(),
+                          AppDestination.study => StudyBuddyView(),
+                          AppDestination.profile => ProfileView(
+                            key: ValueKey(_initialProfileSaved),
+                          ),
+                          AppDestination.tasks => _AboveNavigation(
+                            child: TasksView(),
+                          ),
+                        },
+                      ),
+                  ],
                 ),
               ),
+              bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? null
+                  : ValueListenableBuilder<bool>(
+                      valueListenable: focusTimerRunning,
+                      builder: (context, isRunning, _) => _BottomNav(
+                        destination: _destination,
+                        isLocked: isRunning,
+                        onSelect: openDestination,
+                        onMore: _showMore,
+                      ),
+                    ),
             ),
             if (_showExitWarning)
               _FocusExitWarningOverlay(
@@ -156,6 +189,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       },
     );
+  }
+}
+
+class _AboveNavigation extends StatelessWidget {
+  const _AboveNavigation({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(top: false, left: false, right: false, child: child);
   }
 }
 
@@ -184,7 +228,7 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
       duration: const Duration(milliseconds: 350),
     )..forward();
     _scale = CurvedAnimation(parent: _ctrl, curve: Curves.elasticOut);
-    _fade  = CurvedAnimation(parent: _ctrl, curve: Curves.easeIn);
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeIn);
   }
 
   @override
@@ -198,7 +242,7 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
     return FadeTransition(
       opacity: _fade,
       child: Container(
-        color: Colors.black.withOpacity(0.85),
+        color: Colors.black.withValues(alpha: 0.85),
         child: Center(
           child: ScaleTransition(
             scale: _scale,
@@ -208,10 +252,13 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
               decoration: BoxDecoration(
                 color: FF.card,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: FF.danger.withOpacity(0.6), width: 1.5),
+                border: Border.all(
+                  color: FF.danger.withValues(alpha: 0.6),
+                  width: 1.5,
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color: FF.danger.withOpacity(0.25),
+                    color: FF.danger.withValues(alpha: 0.25),
                     blurRadius: 40,
                     spreadRadius: 4,
                   ),
@@ -224,10 +271,12 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
                     width: 72,
                     height: 72,
                     decoration: BoxDecoration(
-                      color: FF.danger.withOpacity(0.12),
+                      color: FF.danger.withValues(alpha: 0.12),
                       shape: BoxShape.circle,
                       border: Border.all(
-                          color: FF.danger.withOpacity(0.4), width: 2),
+                        color: FF.danger.withValues(alpha: 0.4),
+                        width: 2,
+                      ),
                     ),
                     child: Icon(
                       Icons.warning_amber_rounded,
@@ -264,16 +313,19 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 15),
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF4F8EF7), Color(0xFF3DDC84)],
+                          gradient: LinearGradient(
+                            colors: [FF.accentFill, const Color(0xFF875792)],
                           ),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.timer_rounded,
-                                color: Colors.white, size: 18),
+                            Icon(
+                              Icons.timer_rounded,
+                              color: Colors.white,
+                              size: 18,
+                            ),
                             SizedBox(width: 8),
                             Text(
                               'Back to Focus',
@@ -318,125 +370,62 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
 }
 
 class _BottomNav extends StatelessWidget {
-  final int currentIndex;
-  final bool isLocked;
-  final ValueChanged<int> onTap;
   const _BottomNav({
-    required this.currentIndex,
+    required this.destination,
     required this.isLocked,
-    required this.onTap,
+    required this.onSelect,
+    required this.onMore,
   });
+
+  final AppDestination destination;
+  final bool isLocked;
+  final ValueChanged<AppDestination> onSelect;
+  final VoidCallback onMore;
+
+  static const _destinations = [
+    AppDestination.home,
+    AppDestination.focus,
+    AppDestination.progress,
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final items = [
-      _NavItem(icon: Icons.home_rounded,                label: LocalizationService.t('home')),
-      _NavItem(icon: Icons.timer_rounded,               label: LocalizationService.t('focus')),
-      _NavItem(icon: Icons.leaderboard_rounded,            label: LocalizationService.t('Progress')),
-      _NavItem(icon: Icons.local_fire_department_rounded, label: LocalizationService.t('feed')),
-      _NavItem(icon: Icons.auto_awesome_rounded,        label: LocalizationService.t('ai')),
-      _NavItem(icon: Icons.school_rounded,              label: 'Study'),
-      _NavItem(icon: Icons.person_rounded,              label: LocalizationService.t('profile')),
-    ];
-
-    return Container(
-      decoration: BoxDecoration(
-        color: FF.surface,
-        border: Border(top: BorderSide(color: FF.divider)),
-      ),
-      child: SafeArea(
-        child: SizedBox(
-          height: 60,
-          child: Row(
-            children: List.generate(items.length, (i) {
-              final selected  = i == currentIndex;
-              final isAiTab   = i == _kAiTabIndex;
-              final isStudyTab = i == _kStudyTabIndex;
-              final dimmed    = isLocked && i != 1 && !isAiTab && !isStudyTab;
-              final aiAllowed = isLocked && isAiTab && !selected;
-              final studyAllowed = isLocked && isStudyTab && !selected;
-              return Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onTap(i),
-                  child: Opacity(
-                    opacity: dimmed ? 0.35 : 1.0,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? FF.accentSoft
-                                : aiAllowed
-                                    ? FF.purple.withOpacity(0.18)
-                                    : studyAllowed
-                                        ? FF.success.withOpacity(0.18)
-                                        : Colors.transparent,
-                            borderRadius: BorderRadius.circular(20),
-                            border: aiAllowed
-                                ? Border.all(
-                                    color: FF.purple.withOpacity(0.45))
-                                : studyAllowed
-                                    ? Border.all(
-                                        color: FF.success.withOpacity(0.45))
-                                    : null,
-                            boxShadow: aiAllowed
-                                ? [
-                                    BoxShadow(
-                                      color: FF.purple.withOpacity(0.3),
-                                      blurRadius: 8,
-                                    )
-                                  ]
-                                : studyAllowed
-                                    ? [
-                                        BoxShadow(
-                                          color: FF.success.withOpacity(0.3),
-                                          blurRadius: 8,
-                                        )
-                                      ]
-                                    : null,
-                          ),
-                          child: Icon(items[i].icon,
-                              color: selected
-                                  ? FF.accent
-                                  : aiAllowed
-                                      ? FF.purple
-                                      : studyAllowed
-                                          ? FF.success
-                                          : FF.textSec,
-                              size: 22),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          aiAllowed
-                              ? 'AI ✓'
-                              : studyAllowed
-                                  ? 'Study ✓'
-                                  : items[i].label,
-                          style: TextStyle(
-                            color: selected
-                                ? FF.accent
-                                : aiAllowed
-                                    ? FF.purple
-                                    : studyAllowed
-                                        ? FF.success
-                                        : FF.textSec,
-                            fontSize: 9,
-                            fontWeight: (selected || aiAllowed || studyAllowed)
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }),
+    final selected = _destinations.indexOf(destination);
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Align(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: GlassSegmentedControl(
+            lensKey: const ValueKey('navigation-lens'),
+            navigation: true,
+            selectedIndex: selected == -1 ? 3 : selected,
+            segments: [
+              GlassSegment(
+                LocalizationService.t('home'),
+                icon: Icons.home_outlined,
+                enabled: !isLocked,
+              ),
+              GlassSegment(
+                LocalizationService.t('focus'),
+                icon: Icons.timer_outlined,
+              ),
+              GlassSegment(
+                LocalizationService.t('progress'),
+                icon: Icons.bar_chart_rounded,
+                enabled: !isLocked,
+              ),
+              GlassSegment(
+                LocalizationService.t('more'),
+                icon: Icons.more_horiz_rounded,
+                selects: false,
+              ),
+            ],
+            onSelected: (index) =>
+                index == 3 ? onMore() : onSelect(_destinations[index]),
+            onUnavailable: (index) => onSelect(_destinations[index]),
           ),
         ),
       ),
@@ -444,8 +433,106 @@ class _BottomNav extends StatelessWidget {
   }
 }
 
-class _NavItem {
-  final IconData icon;
-  final String label;
-  const _NavItem({required this.icon, required this.label});
+class _MoreDestinations extends StatelessWidget {
+  const _MoreDestinations({required this.selected});
+
+  final AppDestination selected;
+
+  static const _items = [
+    (
+      destination: AppDestination.tasks,
+      label: 'tasks',
+      icon: Icons.task_alt_rounded,
+    ),
+    (
+      destination: AppDestination.study,
+      label: 'study_buddy',
+      icon: Icons.school_outlined,
+    ),
+    (
+      destination: AppDestination.ai,
+      label: 'ai',
+      icon: Icons.chat_bubble_outline_rounded,
+    ),
+    (
+      destination: AppDestination.feed,
+      label: 'feed',
+      icon: Icons.dynamic_feed_outlined,
+    ),
+    (
+      destination: AppDestination.profile,
+      label: 'profile',
+      icon: Icons.person_outline_rounded,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: focusTimerRunning,
+        builder: (context, locked, _) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 32,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 12, bottom: 14),
+                    decoration: ShapeDecoration(
+                      color: FF.outline,
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: Text(
+                    LocalizationService.t('more'),
+                    style: FF.display(25),
+                  ),
+                ),
+                if (locked)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                    child: Text(
+                      LocalizationService.t(
+                        SettingsService.instance.strictFocus
+                            ? 'stop_timer_before_leaving'
+                            : 'focus_tools_available',
+                      ),
+                      style: TextStyle(color: FF.textSec, fontSize: 13),
+                    ),
+                  ),
+                for (final item in _items)
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    minTileHeight: 54,
+                    selected: selected == item.destination,
+                    selectedColor: FF.textPri,
+                    selectedTileColor: FF.accentSoft,
+                    enabled: !locked || item.destination.availableDuringFocus,
+                    leading: Icon(item.icon, size: 22),
+                    title: Text(LocalizationService.t(item.label)),
+                    trailing: locked && !item.destination.availableDuringFocus
+                        ? const Icon(Icons.lock_outline, size: 17)
+                        : selected == item.destination
+                        ? const Icon(Icons.check_rounded, size: 20)
+                        : const Icon(Icons.chevron_right_rounded, size: 20),
+                    onTap: () => Navigator.pop(context, item.destination),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

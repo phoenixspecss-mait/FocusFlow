@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:FocusFlow/services/web/web_api.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
-const _apiKey = String.fromEnvironment(
-  'GEMINI_API_KEY',
-);
+const _apiKey = String.fromEnvironment('GEMINI_API_KEY');
 
 const _instructions = r'''
 You are FocusFlow's study and planning assistant. Give clear, concise answers.
@@ -83,7 +82,7 @@ class AiChatService {
           (error is AiChatException && !error.canFallback)) {
         rethrow;
       }
-      final key = await AiFallbackSettings.readKey();
+      final key = kIsWeb ? '' : await AiFallbackSettings.readKey();
       if (isCancelled() || key == null) rethrow;
       onFallback?.call();
       yield* openAiReply(
@@ -100,17 +99,18 @@ class AiChatService {
     required Future<void> abortTrigger,
     bool jsonOutput = false,
   }) async* {
-    final transport = client ?? http.Client();
     final request =
-        http.AbortableRequest(
-            'POST',
-            Uri.https(
-              'generativelanguage.googleapis.com',
-              '/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent',
-              {'alt': 'sse'},
-            ),
-            abortTrigger: abortTrigger,
-          )
+        kIsWeb
+              ? await _webRequest('gemini', turns, jsonOutput, abortTrigger)
+              : http.AbortableRequest(
+                  'POST',
+                  Uri.https(
+                    'generativelanguage.googleapis.com',
+                    '/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent',
+                    {'alt': 'sse'},
+                  ),
+                  abortTrigger: abortTrigger,
+                )
           ..headers.addAll({
             'Content-Type': 'application/json',
             'Accept': 'text/event-stream',
@@ -130,6 +130,7 @@ class AiChatService {
             },
           });
 
+    final transport = client ?? http.Client();
     try {
       final response = await transport
           .send(request)
@@ -138,6 +139,7 @@ class AiChatService {
         await response.stream.drain<void>().timeout(
           const Duration(seconds: 10),
         );
+        if (kIsWeb) _checkWebResponse(response.statusCode);
         throw AiChatException(switch (response.statusCode) {
           401 || 403 => 'Gemini could not authorize this request.',
           429 => 'Gemini is rate limited. Try again in a moment.',
@@ -222,13 +224,14 @@ class AiChatService {
     required Future<void> abortTrigger,
     bool jsonOutput = false,
   }) async* {
-    final transport = client ?? http.Client();
     final request =
-        http.AbortableRequest(
-            'POST',
-            Uri.https('api.openai.com', '/v1/responses'),
-            abortTrigger: abortTrigger,
-          )
+        kIsWeb
+              ? await _webRequest('openai', turns, jsonOutput, abortTrigger)
+              : http.AbortableRequest(
+                  'POST',
+                  Uri.https('api.openai.com', '/v1/responses'),
+                  abortTrigger: abortTrigger,
+                )
           ..headers.addAll({
             'Authorization': 'Bearer $key',
             'Content-Type': 'application/json',
@@ -261,6 +264,7 @@ class AiChatService {
             ],
           });
 
+    final transport = client ?? http.Client();
     try {
       final response = await transport
           .send(request)
@@ -269,6 +273,7 @@ class AiChatService {
         await response.stream.drain<void>().timeout(
           const Duration(seconds: 10),
         );
+        if (kIsWeb) _checkWebResponse(response.statusCode);
         throw AiChatException(switch (response.statusCode) {
           401 || 403 => 'OpenAI could not authorize the fallback key.',
           429 => 'OpenAI is rate limited or has insufficient API credits.',
@@ -301,6 +306,51 @@ class AiChatService {
     } finally {
       if (client == null) transport.close();
     }
+  }
+
+  Future<http.AbortableRequest> _webRequest(
+    String provider,
+    List<Map<String, Object>> turns,
+    bool jsonOutput,
+    Future<void> abortTrigger,
+  ) async {
+    final bytes = utf8.encode(
+      jsonEncode({'turns': turns, 'jsonOutput': jsonOutput}),
+    );
+    if (bytes.length > 4000000) _checkWebResponse(413);
+    String? token;
+    try {
+      token = await webApiToken();
+    } catch (_) {
+      throw const AiChatException(
+        'Could not verify your session. Sign in again and retry.',
+        canFallback: false,
+      );
+    }
+    if (token == null || token.isEmpty) _checkWebResponse(401);
+    return http.AbortableRequest(
+        'POST',
+        webApiUri('ai', {'provider': provider}),
+        abortTrigger: abortTrigger,
+      )
+      ..headers.addAll({
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+      })
+      ..bodyBytes = bytes;
+  }
+
+  void _checkWebResponse(int status) {
+    final message = switch (status) {
+      401 => 'Sign in again to use FocusFlow AI.',
+      403 =>
+        'Verify your email or sign in with a phone number to use FocusFlow AI.',
+      413 =>
+        'This conversation is too large. Use a smaller attachment or start a new chat.',
+      _ => null,
+    };
+    if (message != null) throw AiChatException(message, canFallback: false);
   }
 
   Map<String, Object> _openAiPart(Map<String, Object> part) {

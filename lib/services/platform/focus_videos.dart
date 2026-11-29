@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:FocusFlow/services/platform/study_video_classifier.dart';
+import 'package:FocusFlow/services/web/web_api.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 enum FocusVideoScope { study, motivation }
@@ -42,7 +44,7 @@ class FocusVideoSearch {
   final String _apiKey;
   final _cache = <(FocusVideoScope, String), (DateTime, FocusVideoPage)>{};
 
-  bool get liveSearchAvailable => _apiKey.isNotEmpty;
+  bool get liveSearchAvailable => kIsWeb || _apiKey.isNotEmpty;
 
   static const _motivationChannels = {
     'UCAuUUnT6oDeKwE6v1NGQxug', // TED
@@ -349,9 +351,24 @@ class FocusVideoSearch {
     String endpoint,
     Map<String, String> query,
   ) async {
-    final url = Uri.https('www.googleapis.com', '/youtube/v3/$endpoint', query);
+    final Uri url;
+    final Map<String, String> headers;
+    if (kIsWeb) {
+      final token = await webApiToken();
+      if (token == null || token.isEmpty)
+        throw const FocusVideoSearchException();
+      url = webApiUri('youtube', {
+        'resource': endpoint,
+        for (final name in ['q', 'pageToken', 'maxResults', 'id'])
+          if (query.containsKey(name)) name: query[name]!,
+      });
+      headers = {'Authorization': 'Bearer $token'};
+    } else {
+      url = Uri.https('www.googleapis.com', '/youtube/v3/$endpoint', query);
+      headers = {'x-goog-api-key': _apiKey};
+    }
     final response = await _client
-        .get(url, headers: {'x-goog-api-key': _apiKey})
+        .get(url, headers: headers)
         .timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) throw const FocusVideoSearchException();
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));

@@ -1,0 +1,10 @@
+{
+  "name": "focusflow-vercel-functions",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1"
+  }
+}

@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:FocusFlow/views/widgets/ai_answer.dart';
 import 'package:FocusFlow/views/widgets/ai_waiting_indicator.dart';
 
-const _attachmentLimit = 8 * 1024 * 1024;
+const _attachmentLimit = (kIsWeb ? 2 : 8) * 1024 * 1024;
 const _textLimit = 512 * 1024;
 const _welcome =
     'Ask a study question or attach a file to work through it together.';
@@ -92,7 +92,11 @@ class _AiAgentViewState extends State<AiAgentView> {
         ),
       };
       final limit = mime == 'text/plain' ? _textLimit : _attachmentLimit;
-      final limitLabel = mime == 'text/plain' ? '512 KB' : '8 MB';
+      final limitLabel = mime == 'text/plain'
+          ? '512 KB'
+          : kIsWeb
+          ? '2 MB'
+          : '8 MB';
       if (file.size > limit) {
         throw AiChatException('Choose a file smaller than $limitLabel.');
       }

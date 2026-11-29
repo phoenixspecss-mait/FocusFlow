@@ -68,6 +68,18 @@ flutter build apk --release --dart-define-from-file=.env
 
 Focus AI and Study Buddy use the build’s OpenAI key when Gemini fails before producing a reply. An OpenAI key saved in the app takes precedence. Keep this APK for personal use because it contains the build-time keys.
 
+### Vercel web deployment
+
+Deploy from the repository root. In the Vercel project, go to **Settings → Environment Variables** and add these as **Secrets** for Production and any Preview environments that need live API access.
+
+- `GEMINI_API_KEY` enables Focus AI and Study Buddy.
+- `OPENAI_API_KEY` enables their fallback when Gemini fails before producing a reply.
+- `YOUTUBE_API_KEY` enables live video search. Use a key restricted to YouTube Data API v3.
+
+Redeploy after saving the secrets. Add the deployed hostname to Firebase Authentication’s **Authorized domains** for browser sign-in. The functions require a Firebase session with a verified email or phone number. Provider keys are read by the functions at runtime. Keep them out of Flutter’s web build arguments.
+
+The web app opens videos in a YouTube tab and accepts AI file attachments up to 2 MB. The curated library is available without a YouTube key.
+
 ## Contributing
 
 Contributions are welcome! Feel free to open issues or submit pull requests.

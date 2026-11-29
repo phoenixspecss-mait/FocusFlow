@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:FocusFlow/services/platform/focus_videos.dart';
 import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
 import 'package:FocusFlow/views/app_shell.dart';
 import 'package:FocusFlow/views/video_player_view.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class FeedView extends StatefulWidget {
   const FeedView({super.key, this.active = true});
@@ -198,8 +200,20 @@ class _FeedViewState extends State<FeedView> {
     );
   }
 
-  void _openVideo(FocusVideo video) {
+  Future<void> _openVideo(FocusVideo video) async {
     FocusScope.of(context).unfocus();
+    if (kIsWeb) {
+      final opened = await launchUrl(
+        Uri.https('www.youtube.com', '/watch', {'v': video.id}),
+        webOnlyWindowName: '_blank',
+      );
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open this video.')),
+        );
+      }
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(

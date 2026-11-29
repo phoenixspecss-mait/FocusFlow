@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
-const _apiKey = String.fromEnvironment('GEMINI_API_KEY');
+const _apiKey = kIsWeb ? '' : String.fromEnvironment('GEMINI_API_KEY');
 
 const _instructions = r'''
 You are FocusFlow's study and planning assistant. Give clear, concise answers.
@@ -99,36 +99,35 @@ class AiChatService {
     required Future<void> abortTrigger,
     bool jsonOutput = false,
   }) async* {
-    final request =
-        kIsWeb
-              ? await _webRequest('gemini', turns, jsonOutput, abortTrigger)
-              : http.AbortableRequest(
-                  'POST',
-                  Uri.https(
-                    'generativelanguage.googleapis.com',
-                    '/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent',
-                    {'alt': 'sse'},
-                  ),
-                  abortTrigger: abortTrigger,
-                )
-          ..headers.addAll({
-            'Content-Type': 'application/json',
-            'Accept': 'text/event-stream',
-            'x-goog-api-key': apiKey,
-          })
-          ..body = jsonEncode({
-            'systemInstruction': {
-              'parts': [
-                {'text': _requestInstructions(jsonOutput)},
-              ],
-            },
-            'contents': turns,
-            'generationConfig': {
-              'maxOutputTokens': 4096,
-              'thinkingConfig': {'thinkingBudget': 512},
-              if (jsonOutput) 'responseMimeType': 'application/json',
-            },
-          });
+    final request = kIsWeb
+        ? await _webRequest('gemini', turns, jsonOutput, abortTrigger)
+        : (http.AbortableRequest(
+              'POST',
+              Uri.https(
+                'generativelanguage.googleapis.com',
+                '/v1beta/models/gemini-2.5-flash-lite:streamGenerateContent',
+                {'alt': 'sse'},
+              ),
+              abortTrigger: abortTrigger,
+            )
+            ..headers.addAll({
+              'Content-Type': 'application/json',
+              'Accept': 'text/event-stream',
+              'x-goog-api-key': apiKey,
+            })
+            ..body = jsonEncode({
+              'systemInstruction': {
+                'parts': [
+                  {'text': _requestInstructions(jsonOutput)},
+                ],
+              },
+              'contents': turns,
+              'generationConfig': {
+                'maxOutputTokens': 4096,
+                'thinkingConfig': {'thinkingBudget': 512},
+                if (jsonOutput) 'responseMimeType': 'application/json',
+              },
+            }));
 
     final transport = client ?? http.Client();
     try {
@@ -224,45 +223,44 @@ class AiChatService {
     required Future<void> abortTrigger,
     bool jsonOutput = false,
   }) async* {
-    final request =
-        kIsWeb
-              ? await _webRequest('openai', turns, jsonOutput, abortTrigger)
-              : http.AbortableRequest(
-                  'POST',
-                  Uri.https('api.openai.com', '/v1/responses'),
-                  abortTrigger: abortTrigger,
-                )
-          ..headers.addAll({
-            'Authorization': 'Bearer $key',
-            'Content-Type': 'application/json',
-            'Accept': 'text/event-stream',
-          })
-          ..body = jsonEncode({
-            'model': 'gpt-6-luna',
-            'instructions': _requestInstructions(jsonOutput),
-            'stream': true,
-            'store': false,
-            'reasoning': {'effort': 'low'},
-            'max_output_tokens': 4096,
-            if (jsonOutput)
-              'text': {
-                'format': {'type': 'json_object'},
-              },
-            'input': [
-              for (final turn in turns)
-                {
-                  'role': turn['role'] == 'model' ? 'assistant' : 'user',
-                  'content': turn['role'] == 'model'
-                      ? (turn['parts'] as List<Map<String, Object>>)
-                            .single['text']
-                      : [
-                          for (final part
-                              in turn['parts'] as List<Map<String, Object>>)
-                            _openAiPart(part),
-                        ],
+    final request = kIsWeb
+        ? await _webRequest('openai', turns, jsonOutput, abortTrigger)
+        : (http.AbortableRequest(
+              'POST',
+              Uri.https('api.openai.com', '/v1/responses'),
+              abortTrigger: abortTrigger,
+            )
+            ..headers.addAll({
+              'Authorization': 'Bearer $key',
+              'Content-Type': 'application/json',
+              'Accept': 'text/event-stream',
+            })
+            ..body = jsonEncode({
+              'model': 'gpt-6-luna',
+              'instructions': _requestInstructions(jsonOutput),
+              'stream': true,
+              'store': false,
+              'reasoning': {'effort': 'low'},
+              'max_output_tokens': 4096,
+              if (jsonOutput)
+                'text': {
+                  'format': {'type': 'json_object'},
                 },
-            ],
-          });
+              'input': [
+                for (final turn in turns)
+                  {
+                    'role': turn['role'] == 'model' ? 'assistant' : 'user',
+                    'content': turn['role'] == 'model'
+                        ? (turn['parts'] as List<Map<String, Object>>)
+                              .single['text']
+                        : [
+                            for (final part
+                                in turn['parts'] as List<Map<String, Object>>)
+                              _openAiPart(part),
+                          ],
+                  },
+              ],
+            }));
 
     final transport = client ?? http.Client();
     try {

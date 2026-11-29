@@ -78,6 +78,8 @@ Deploy from the repository root. In the Vercel project, go to **Settings → Env
 
 Redeploy after saving the secrets. Add the deployed hostname to Firebase Authentication’s **Authorized domains** for browser sign-in. The functions require a Firebase session with a verified email or phone number. Provider keys are read by the functions at runtime. Keep them out of Flutter’s web build arguments.
 
+Run `npm test` with Node 22 to test the functions using Vercel’s default module-loading restrictions. The `jose` override lets Firebase Admin’s CommonJS dependency load under those restrictions.
+
 The web app opens videos in a YouTube tab and accepts AI file attachments up to 2 MB. The curated library is available without a YouTube key.
 
 ## Contributing

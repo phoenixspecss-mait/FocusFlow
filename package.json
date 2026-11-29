@@ -4,7 +4,17 @@
   "engines": {
     "node": "22.x"
   },
+  "scripts": {
+    "test": "node --no-experimental-require-module --test test/web_api_test.mjs"
+  },
   "dependencies": {
     "firebase-admin": "14.5.1"
+  },
+  "overrides": {
+    "firebase-admin": {
+      "jwks-rsa": {
+        "jose": "5.10.0"
+      }
+    }
   }
 }

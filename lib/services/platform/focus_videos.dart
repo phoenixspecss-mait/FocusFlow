@@ -34,7 +34,9 @@ typedef FocusVideoPage = ({
 class FocusVideoSearch {
   FocusVideoSearch({
     http.Client? client,
-    String apiKey = const String.fromEnvironment('YOUTUBE_API_KEY'),
+    String apiKey = kIsWeb
+        ? ''
+        : const String.fromEnvironment('YOUTUBE_API_KEY'),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        _apiKey = apiKey.trim();

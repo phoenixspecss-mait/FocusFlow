@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci --omit=dev",
-  "buildCommand": "flutter_build_dir=$(mktemp -d) && git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git \"$flutter_build_dir/flutter\" && \"$flutter_build_dir/flutter/bin/flutter\" pub get --enforce-lockfile && \"$flutter_build_dir/flutter/bin/flutter\" build web --release --no-pub --no-wasm-dry-run",
+  "buildCommand": "sh scripts/vercel-build.sh",
   "outputDirectory": "build/web",
   "functions": {
     "api/ai.mjs": {

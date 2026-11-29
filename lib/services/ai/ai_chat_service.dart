@@ -7,7 +7,6 @@ import 'package:http/http.dart' as http;
 
 const _apiKey = String.fromEnvironment(
   'GEMINI_API_KEY',
-  defaultValue: 'AIzaSyDAeuIH9_-aeNqHTb6vwApMWLAWDQZhn3g',
 );
 
 const _instructions = r'''

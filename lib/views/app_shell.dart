@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:FocusFlow/views/widgets/glass_segmented_control.dart';
 import 'package:FocusFlow/views/widgets/focusflow_theme.dart';
 import 'package:FocusFlow/views/widgets/profile_details_dialog.dart';
+import 'package:FocusFlow/views/widgets/focusflow_wordmark.dart';
 import 'package:FocusFlow/views/focus_view.dart';
 import 'package:FocusFlow/views/tasks_view.dart';
 import 'package:FocusFlow/views/ai_agent_view.dart';
@@ -21,6 +22,48 @@ export 'package:FocusFlow/views/widgets/focusflow_theme.dart';
 
 // Global notifier — true when a Focus timer is actively running
 final ValueNotifier<bool> focusTimerRunning = ValueNotifier(false);
+
+const _primaryDestinations = [
+  (destination: AppDestination.home, label: 'home', icon: Icons.home_outlined),
+  (
+    destination: AppDestination.focus,
+    label: 'focus',
+    icon: Icons.timer_outlined,
+  ),
+  (
+    destination: AppDestination.progress,
+    label: 'progress',
+    icon: Icons.bar_chart_rounded,
+  ),
+];
+
+const _moreDestinations = [
+  (
+    destination: AppDestination.tasks,
+    label: 'tasks',
+    icon: Icons.task_alt_rounded,
+  ),
+  (
+    destination: AppDestination.study,
+    label: 'study_buddy',
+    icon: Icons.school_outlined,
+  ),
+  (
+    destination: AppDestination.ai,
+    label: 'ai',
+    icon: Icons.chat_bubble_outline_rounded,
+  ),
+  (
+    destination: AppDestination.feed,
+    label: 'feed',
+    icon: Icons.dynamic_feed_outlined,
+  ),
+  (
+    destination: AppDestination.profile,
+    label: 'profile',
+    icon: Icons.person_outline_rounded,
+  ),
+];
 
 enum AppDestination {
   home,
@@ -130,46 +173,51 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: SettingsService.instance,
       builder: (context, _) {
+        final wide = MediaQuery.sizeOf(context).width >= 960;
         return Stack(
           children: [
             Scaffold(
               backgroundColor: FF.bg,
               extendBody: true,
               body: FocusFlowBackdrop(
-                child: IndexedStack(
-                  index: _destination.index,
-                  sizing: StackFit.expand,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final destination in AppDestination.values)
-                      TickerMode(
-                        enabled: _destination == destination,
-                        child: switch (destination) {
-                          AppDestination.home => NotesView(),
-                          AppDestination.focus => _AboveNavigation(
-                            child: FocusView(),
-                          ),
-                          AppDestination.progress => ProgressView(
-                            key: ValueKey(_progressRefreshTrigger),
-                          ),
-                          AppDestination.feed => _AboveNavigation(
-                            child: FeedView(
-                              active: _destination == destination,
-                            ),
-                          ),
-                          AppDestination.ai => AiAgentView(),
-                          AppDestination.study => StudyBuddyView(),
-                          AppDestination.profile => ProfileView(
-                            key: ValueKey(_initialProfileSaved),
-                          ),
-                          AppDestination.tasks => _AboveNavigation(
-                            child: TasksView(),
-                          ),
-                        },
+                    if (wide)
+                      _DesktopNavigation(
+                        selected: _destination,
+                        onSelect: openDestination,
                       ),
+                    Expanded(
+                      key: const ValueKey('destination-content'),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: wide ? 1160 : double.infinity,
+                          ),
+                          child: IndexedStack(
+                            index: _destination.index,
+                            sizing: StackFit.expand,
+                            children: [
+                              for (final destination in AppDestination.values)
+                                TickerMode(
+                                  enabled: _destination == destination,
+                                  child: ExcludeFocus(
+                                    excluding: _destination != destination,
+                                    child: _buildDestination(destination, wide),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-              bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+              bottomNavigationBar:
+                  wide || MediaQuery.viewInsetsOf(context).bottom > 0
                   ? null
                   : ValueListenableBuilder<bool>(
                       valueListenable: focusTimerRunning,
@@ -189,6 +237,25 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       },
     );
+  }
+
+  Widget _buildDestination(AppDestination destination, bool wide) {
+    return switch (destination) {
+      AppDestination.home => NotesView(showAppBar: !wide),
+      AppDestination.focus => const _AboveNavigation(child: FocusView()),
+      AppDestination.progress => ProgressView(
+        key: ValueKey(_progressRefreshTrigger),
+      ),
+      AppDestination.feed => _AboveNavigation(
+        child: FeedView(active: _destination == destination),
+      ),
+      AppDestination.ai => const AiAgentView(),
+      AppDestination.study => const StudyBuddyView(),
+      AppDestination.profile => ProfileView(
+        key: ValueKey(_initialProfileSaved),
+      ),
+      AppDestination.tasks => const _AboveNavigation(child: TasksView()),
+    };
   }
 }
 
@@ -369,6 +436,68 @@ class _FocusExitWarningOverlayState extends State<_FocusExitWarningOverlay>
   }
 }
 
+class _DesktopNavigation extends StatelessWidget {
+  const _DesktopNavigation({required this.selected, required this.onSelect});
+
+  final AppDestination selected;
+  final ValueChanged<AppDestination> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 224,
+      child: Material(
+        color: FF.surface,
+        shape: BorderDirectional(end: BorderSide(color: FF.divider)),
+        child: SafeArea(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: focusTimerRunning,
+            builder: (context, locked, _) => ListView(
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(12, 22, 12, 16),
+              children: [
+                const Padding(
+                  padding: EdgeInsetsDirectional.only(start: 8, bottom: 20),
+                  child: FocusFlowWordmark(),
+                ),
+                for (final item in [
+                  ..._primaryDestinations,
+                  ..._moreDestinations,
+                ])
+                  ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    minTileHeight: 44,
+                    selected: selected == item.destination,
+                    selectedColor: FF.textPri,
+                    selectedTileColor: FF.accentSoft,
+                    enabled: !locked || item.destination.availableDuringFocus,
+                    leading: Icon(item.icon, size: 20),
+                    title: Text(LocalizationService.t(item.label)),
+                    onTap: () => onSelect(item.destination),
+                  ),
+                if (locked)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                    child: Text(
+                      LocalizationService.t(
+                        SettingsService.instance.strictFocus
+                            ? 'stop_timer_before_leaving'
+                            : 'focus_tools_available',
+                      ),
+                      style: TextStyle(color: FF.textSec, fontSize: 13),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BottomNav extends StatelessWidget {
   const _BottomNav({
     required this.destination,
@@ -382,15 +511,11 @@ class _BottomNav extends StatelessWidget {
   final ValueChanged<AppDestination> onSelect;
   final VoidCallback onMore;
 
-  static const _destinations = [
-    AppDestination.home,
-    AppDestination.focus,
-    AppDestination.progress,
-  ];
-
   @override
   Widget build(BuildContext context) {
-    final selected = _destinations.indexOf(destination);
+    final selected = _primaryDestinations.indexWhere(
+      (item) => item.destination == destination,
+    );
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -403,29 +528,23 @@ class _BottomNav extends StatelessWidget {
             navigation: true,
             selectedIndex: selected == -1 ? 3 : selected,
             segments: [
-              GlassSegment(
-                LocalizationService.t('home'),
-                icon: Icons.home_outlined,
-                enabled: !isLocked,
-              ),
-              GlassSegment(
-                LocalizationService.t('focus'),
-                icon: Icons.timer_outlined,
-              ),
-              GlassSegment(
-                LocalizationService.t('progress'),
-                icon: Icons.bar_chart_rounded,
-                enabled: !isLocked,
-              ),
+              for (final item in _primaryDestinations)
+                GlassSegment(
+                  LocalizationService.t(item.label),
+                  icon: item.icon,
+                  enabled: !isLocked || item.destination.availableDuringFocus,
+                ),
               GlassSegment(
                 LocalizationService.t('more'),
                 icon: Icons.more_horiz_rounded,
                 selects: false,
               ),
             ],
-            onSelected: (index) =>
-                index == 3 ? onMore() : onSelect(_destinations[index]),
-            onUnavailable: (index) => onSelect(_destinations[index]),
+            onSelected: (index) => index == 3
+                ? onMore()
+                : onSelect(_primaryDestinations[index].destination),
+            onUnavailable: (index) =>
+                onSelect(_primaryDestinations[index].destination),
           ),
         ),
       ),
@@ -437,34 +556,6 @@ class _MoreDestinations extends StatelessWidget {
   const _MoreDestinations({required this.selected});
 
   final AppDestination selected;
-
-  static const _items = [
-    (
-      destination: AppDestination.tasks,
-      label: 'tasks',
-      icon: Icons.task_alt_rounded,
-    ),
-    (
-      destination: AppDestination.study,
-      label: 'study_buddy',
-      icon: Icons.school_outlined,
-    ),
-    (
-      destination: AppDestination.ai,
-      label: 'ai',
-      icon: Icons.chat_bubble_outline_rounded,
-    ),
-    (
-      destination: AppDestination.feed,
-      label: 'feed',
-      icon: Icons.dynamic_feed_outlined,
-    ),
-    (
-      destination: AppDestination.profile,
-      label: 'profile',
-      icon: Icons.person_outline_rounded,
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -509,7 +600,7 @@ class _MoreDestinations extends StatelessWidget {
                       style: TextStyle(color: FF.textSec, fontSize: 13),
                     ),
                   ),
-                for (final item in _items)
+                for (final item in _moreDestinations)
                   ListTile(
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),

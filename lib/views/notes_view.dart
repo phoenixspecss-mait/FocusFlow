@@ -8,7 +8,9 @@ import 'package:FocusFlow/views/widgets/focusflow_wordmark.dart';
 import 'package:flutter/material.dart';
 
 class NotesView extends StatefulWidget {
-  const NotesView({super.key});
+  const NotesView({super.key, this.showAppBar = true});
+
+  final bool showAppBar;
 
   @override
   State<NotesView> createState() => _NotesViewState();
@@ -66,67 +68,54 @@ class _NotesViewState extends State<NotesView> {
 
         return Scaffold(
           backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            titleSpacing: 20,
-            surfaceTintColor: Colors.transparent,
-            scrolledUnderElevation: 0,
-            title: const FocusFlowWordmark(compact: true),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: IconButton(
-                  tooltip: LocalizationService.t('profile'),
-                  onPressed: () => _open(AppDestination.profile),
-                  icon: CircleAvatar(
-                    radius: 15,
-                    backgroundColor: FF.accentSoft,
-                    foregroundColor: FF.action,
-                    child: name.isEmpty
-                        ? const Icon(Icons.person_outline_rounded, size: 19)
-                        : Text(
-                            firstName.characters.first.toUpperCase(),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                  ),
+          appBar: !widget.showAppBar
+              ? null
+              : AppBar(
+                  titleSpacing: 20,
+                  surfaceTintColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  title: const FocusFlowWordmark(compact: true),
+                  actions: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: IconButton(
+                        tooltip: LocalizationService.t('profile'),
+                        onPressed: () => _open(AppDestination.profile),
+                        icon: CircleAvatar(
+                          radius: 15,
+                          backgroundColor: FF.accentSoft,
+                          foregroundColor: FF.action,
+                          child: name.isEmpty
+                              ? const Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 19,
+                                )
+                              : Text(
+                                  firstName.characters.first.toUpperCase(),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
           body: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
               20,
-              18,
+              widget.showAppBar ? 18 : 32,
               20,
               MediaQuery.paddingOf(context).bottom + 20,
             ),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 620),
-                child: Column(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showColumns =
+                    !widget.showAppBar && constraints.maxWidth >= 800;
+                final tasks = Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      MaterialLocalizations.of(context).formatMediumDate(now),
-                      style: TextStyle(
-                        color: FF.textSec,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        _greeting(now, firstName),
-                        style: FF.display(36),
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    _FocusShortcut(onTap: () => _open(AppDestination.focus)),
-                    const SizedBox(height: 20),
                     Row(
                       children: [
                         Expanded(child: _heading('Tasks')),
@@ -141,7 +130,11 @@ class _NotesViewState extends State<NotesView> {
                     ),
                     const SizedBox(height: 4),
                     _buildTasks(),
-                    const SizedBox(height: 27),
+                  ],
+                );
+                final focusStats = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     _heading('Focus this week'),
                     const SizedBox(height: 12),
                     _buildWeek(now),
@@ -150,8 +143,62 @@ class _NotesViewState extends State<NotesView> {
                     const SizedBox(height: 12),
                     _buildTotals(stats, sessions),
                   ],
-                ),
-              ),
+                );
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: showColumns ? 1040 : 620,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          MaterialLocalizations.of(
+                            context,
+                          ).formatMediumDate(now),
+                          style: TextStyle(
+                            color: FF.textSec,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            _greeting(now, firstName),
+                            style: FF.display(36),
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        _FocusShortcut(
+                          onTap: () => _open(AppDestination.focus),
+                        ),
+                        const SizedBox(height: 20),
+                        if (showColumns)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: tasks),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 11),
+                                  child: focusStats,
+                                ),
+                              ),
+                            ],
+                          )
+                        else ...[
+                          tasks,
+                          const SizedBox(height: 27),
+                          focusStats,
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         );

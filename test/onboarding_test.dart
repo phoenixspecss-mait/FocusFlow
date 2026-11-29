@@ -243,6 +243,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('wide navigation respects focus and preserves state on resize', (
+    tester,
+  ) async {
+    _mockSignedOutPhone(tester);
+    FlutterSecureStorage.setMockInitialValues({});
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    await SettingsService.instance.load();
+    final view = tester.view;
+    view.devicePixelRatio = 1;
+    view.physicalSize = const Size(1440, 900);
+    addTearDown(view.reset);
+    addTearDown(() => focusTimerRunning.value = false);
+
+    await tester.pumpWidget(
+      MaterialApp(theme: FF.theme(), home: const AppShell()),
+    );
+    await tester.pumpAndSettle();
+
+    Finder tile(String label) => find.widgetWithText(ListTile, label);
+    expect(find.byType(ListTile), findsNWidgets(8));
+    expect(
+      tester.getTopLeft(find.text('All tasks')).dx,
+      lessThan(tester.getTopLeft(find.text('Focus this week')).dx),
+    );
+
+    await tester.tap(tile('Focus'));
+    await tester.pumpAndSettle();
+    final focus = tester.state(find.byType(FocusView));
+    expect(tester.widget<ListTile>(tile('Focus')).selected, isTrue);
+
+    final play = find.byIcon(Icons.play_arrow_rounded);
+    await tester.ensureVisible(play);
+    await tester.tap(play);
+    await tester.pump();
+    expect(focusTimerRunning.value, isTrue);
+    expect(tester.widget<ListTile>(tile('Study Buddy')).enabled, isTrue);
+
+    await SettingsService.instance.setStrictFocus(true);
+    await tester.pump();
+    expect(tester.widget<ListTile>(tile('Home')).enabled, isFalse);
+    expect(tester.widget<ListTile>(tile('Study Buddy')).enabled, isFalse);
+    expect(tester.widget<ListTile>(tile('Focus')).enabled, isTrue);
+
+    view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(find.text('More'), findsOneWidget);
+    expect(tester.state(find.byType(FocusView)), same(focus));
+
+    view.physicalSize = const Size(1200, 800);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(tile('Focus')).selected, isTrue);
+    expect(tester.state(find.byType(FocusView)), same(focus));
+
+    final pause = find.byIcon(Icons.pause_rounded);
+    await tester.ensureVisible(pause);
+    await tester.tap(pause);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Pause timer'));
+    await tester.pumpAndSettle();
+    expect(focusTimerRunning.value, isFalse);
+    expect(tester.widget<ListTile>(tile('Home')).enabled, isTrue);
+  });
+
   testWidgets('compact navigation keeps Progress and respects the focus lock', (
     tester,
   ) async {
